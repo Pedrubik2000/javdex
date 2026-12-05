@@ -41,7 +41,8 @@ class FakeNet(
         val page = arg("page")?.toInt() ?: 1
         val sorted = if (arg("orderBy") == "recently_released") titles.sortedByDescending { it.date } else titles
         val q = arg("q")?.let { java.net.URLDecoder.decode(it, "UTF-8").lowercase() }
-        val hit = sorted.filter { q == null || q in (it.code + it.name + it.actresses).lowercase() }
+        val upTo = arg("date")?.takeIf { arg("date_operation") == "%3C%3D" } // TPDB's "on or before"
+        val hit = sorted.filter { (q == null || q in (it.code + it.name + it.actresses).lowercase()) && (upTo == null || it.date <= upTo) }
         val slice = hit.drop((page - 1) * per).take(per)
         val last = (hit.size + per - 1) / per
         return 200 to JSONObject().put("data", JSONArray(slice.map { json(it) }))

@@ -55,10 +55,8 @@ data class TitlePage(val items: List<Title>, val hasMore: Boolean)
 
 enum class Order(val param: String) { Released("recently_released"), Added("recently_created") }
 
-/** ponytail: no tag filter or popularity sort exists on /jav (probed 2026-12-05): tags filter client-side, "Popular" = newest already released. */
+/** ponytail: no tag filter or popularity sort exists on /jav (probed 2026-12-05): tags filter client-side, "Popular" = newest already released (date<=today filter). */
 class Tpdb(private val http: Http, private val key: String, private val today: () -> LocalDate = { LocalDate.now() }) {
-    private var pastStart: Int? = null
-
     private suspend fun get(query: String): String {
         if (key.isBlank()) throw ShelfError("No ThePornDB key: add it in Settings")
         val (code, body) = try {
@@ -75,22 +73,10 @@ class Tpdb(private val http: Http, private val key: String, private val today: (
 
     suspend fun browse(order: Order, page: Int, query: String = ""): TitlePage {
         val q = if (query.isBlank()) "" else "&q=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        // released titles: the list also holds not-yet-released ones first, so start where the past begins
-        val p = if (order == Order.Released && query.isBlank()) (pastStart() - 1) / PER_PAGE + page else page
-        val parsed = parsePage(get("per_page=$PER_PAGE&page=$p&orderBy=${order.param}$q"))
+        // released titles: the list also holds not-yet-released ones first; TPDB filters them with date + "<=" (one call)
+        val past = if (order == Order.Released) "&date=${today()}&date_operation=%3C%3D" else ""
+        val parsed = parsePage(get("per_page=$PER_PAGE&page=$page&orderBy=${order.param}$past$q"))
         return if (order == Order.Released) parsed.copy(items = parsed.items.filter { it.date <= today().toString() }) else parsed
-    }
-
-    /** Index (1-based) of the first title released today or earlier, by bisection with one-item pages. */
-    private suspend fun pastStart(): Int = pastStart ?: run {
-        var lo = 1
-        var hi = 10_000
-        while (lo < hi) {
-            val mid = (lo + hi) / 2
-            val d = parsePage(get("per_page=1&page=$mid&orderBy=${Order.Released.param}")).items.firstOrNull()?.date
-            if (d == null || d <= today().toString()) hi = mid else lo = mid + 1
-        }
-        lo.also { pastStart = it }
     }
 
     companion object {

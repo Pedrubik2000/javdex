@@ -46,6 +46,8 @@ class DataTest {
         val first = tpdb.browse(Order.Released, 1)
         assertTrue(first.items.isNotEmpty() && first.items.all { it.date <= "2026-12-05" })
         assertEquals("2026-11-28", first.items.first().date) // the newest title already out
+        assertEquals(24, first.items.size) // a full page: the server filtered, not the app
+        assertEquals(1, net.calls.count { "recently_released" in it }) // one call, no search for where today starts
         val added = tpdb.browse(Order.Added, 1) // New keeps TPDB's own order
         assertEquals("id-0", added.items.first().id)
     }
