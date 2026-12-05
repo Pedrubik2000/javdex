@@ -29,7 +29,13 @@ class AppState(
     val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
     private val persist: (String, String) -> Unit = { _, _ -> },
     private val rdPause: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    availFile: java.io.File? = null,
+    now: () -> Long = System::currentTimeMillis,
+    private val gapMs: Long = 300, // between two Sukebei questions: it rate-limits
+    hideComing: Boolean = false,
+    private val persistHide: (Boolean) -> Unit = {},
 ) {
+    val avail = AvailCache(availFile, now)
     var tpdbKey by mutableStateOf(tpdbKey)
     var rdToken by mutableStateOf(rdToken)
 
@@ -47,6 +53,90 @@ class AppState(
     private var loadJob: Job? = null
     private var loadGen = 0
     private var checkJob: Job? = null
+
+    // ---- availability: one Sukebei question at a time, newest loads first ----
+    var hideComing by mutableStateOf(hideComing)
+        private set
+    /** Codes waiting for (or in) a Sukebei question: the screens show them as "checking". */
+    var pending by mutableStateOf(emptySet<String>())
+        private set
+    var availVersion by mutableIntStateOf(0)
+        private set
+    private val queue = ArrayDeque<String>()
+    private var running = false
+    private var worker: Job? = null
+    private var extraPages = 0
+
+    fun availOf(code: String): Avail {
+        availVersion // redraw when a check ends
+        val e = avail.get(code)
+        return when {
+            code in pending -> Avail.Checking
+            e != null && avail.fresh(code) -> if (e.playable) Avail.Playable(e.n, e.best, e.rd) else Avail.NotYet
+            e != null && !e.playable -> Avail.NotYet // older than 6 h: shown as before while it waits to be asked again
+            else -> Avail.Unknown
+        }
+    }
+
+    /** Titles still to ask about go to the FRONT (the newest load first), in the order given. */
+    fun enqueue(codes: List<String>) {
+        val fresh = codes.distinct().filter { it !in pending && !avail.fresh(it) }
+        if (fresh.isEmpty()) return
+        queue.addAll(0, fresh)
+        pending = pending + fresh
+        if (!running) {
+            running = true
+            worker = scope.launch { runQueue() }
+        }
+    }
+
+    private suspend fun runQueue() {
+        try {
+            while (queue.isNotEmpty()) {
+                val code = queue.removeFirst()
+                var pause = gapMs
+                try {
+                    val found = Sukebei.search(http, code).filter { namesCode(it.title, code) }
+                    avail.put(code, AvailCache.Entry(found.isNotEmpty(), found.size, found.maxOfOrNull { it.seeders } ?: 0, avail.nowMs(), avail.get(code)?.rd == true))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) { // unknown, NOT "not yet": nothing is stored, it is asked again on the next load
+                    pause = gapMs + 2_000
+                }
+                pending = pending - code
+                availVersion++
+                kotlinx.coroutines.delay(pause)
+            }
+        } finally {
+            running = false
+        }
+        maybeFill()
+    }
+
+    /** My list opened: the titles to watch are asked about again (the 6 h rule decides which). */
+    fun checkToWatch() = enqueue(store.toWatch().map { it.title.code })
+
+    fun toggleHideComing() {
+        hideComing = !hideComing
+        persistHide(hideComing)
+        extraPages = 0
+        if (hideComing) maybeFill()
+    }
+
+    /** Shelves of what is loaded (tag filter applied). */
+    val playableShown get() = shown.filter { availOf(it.code) is Avail.Playable }
+    val comingShown get() = shown.filter { availOf(it.code) !is Avail.Playable }
+
+    /** With HIDE COMING on and few playable titles: read the next page once the checks of this one are done (at most 5 extra pages). */
+    private fun maybeFill() {
+        if (!hideComing || loading || !hasMore || error != null) return
+        if (extraPages >= MAX_EXTRA_PAGES || playableShown.size >= ENOUGH || items.any { it.code in pending }) return
+        extraPages++
+        requestLoad(true)
+    }
+
+    /** For tests: true while a load or a check is going. */
+    val busy get() = loadJob?.isActive == true || worker?.isActive == true
 
     var title by mutableStateOf<Title?>(null)
     var playOpen by mutableStateOf(false)
@@ -90,6 +180,7 @@ class AppState(
         if (!more) {
             page = 1
             items = emptyList()
+            extraPages = 0
         }
         try {
             val order = if (browseTab == BTab.New) Order.Added else Order.Released
@@ -100,6 +191,7 @@ class AppState(
                 if (gen != loadGen) return
                 items = (items + p.items).distinctBy { it.id }
                 hasMore = p.hasMore
+                enqueue(p.items.map { it.code })
             }
         } catch (e: CancellationException) {
             throw e
@@ -110,6 +202,7 @@ class AppState(
         } finally {
             if (gen == loadGen) loading = false
         }
+        if (gen == loadGen && !running) maybeFill() // everything was in the cache: no check will end to ask for it
     }
 
     /** Plain words for whatever went wrong. */
@@ -150,6 +243,7 @@ class AppState(
                 val id = rd.cachedId(hash)
                 if (id != null) try { coroutineContext.ensureActive() } catch (e: CancellationException) { rd.delete(id); throw e }
                 setRow(hash) { it.copy(cached = id != null, torrentId = id) }
+                if (id != null) { avail.markRd(t.code, rows.size, rows.maxOf { it.torrent.seeders }); availVersion++ } // the shelves show RD ✓ for it
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) { // this one failed: say so once, go on with the next
@@ -217,5 +311,7 @@ class AppState(
 
     companion object {
         const val CHECKED = 6
+        const val ENOUGH = 12
+        const val MAX_EXTRA_PAGES = 5
     }
 }

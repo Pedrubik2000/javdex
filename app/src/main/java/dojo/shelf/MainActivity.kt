@@ -19,6 +19,9 @@ class MainActivity : ComponentActivity() {
         val app = AppState(
             OkHttpLayer, Store(File(filesDir, "shelf.json")), prefs.getString("tpdb", "").orEmpty(), prefs.getString("rd", "").orEmpty(),
             scope = lifecycleScope,
+            availFile = File(filesDir, "avail.json"),
+            hideComing = prefs.getBoolean("hideComing", false),
+            persistHide = { prefs.edit().putBoolean("hideComing", it).apply() },
             persist = { tpdb, rd -> prefs.edit().putString("tpdb", tpdb).putString("rd", rd).apply() },
         )
         setContent {

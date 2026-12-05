@@ -7,6 +7,7 @@ import org.json.JSONObject
 class FakeNet(
     val titles: List<Title> = emptyList(),
     val sukebei: String = "",
+    val sukebeiBy: (String) -> String = { sukebei },
     val cachedHashes: Set<String> = emptySet(),
     val failSelect: Boolean = false,
     val lag: (String) -> Long = { 0 },
@@ -14,13 +15,21 @@ class FakeNet(
     val rdInfo: (String) -> String = { id -> """{"status":"downloaded","progress":100,"files":[{"path":"/a.nfo","bytes":10,"selected":1},{"path":"/big.mkv","bytes":900,"selected":1},{"path":"/small.mp4","bytes":50,"selected":1}],"links":["L1","L2","L3"]}""" },
 ) : Http {
     val calls = mutableListOf<String>()
+    var inFlight = 0
+    var maxInFlight = 0
 
     override suspend fun call(method: String, url: String, headers: Map<String, String>, form: Map<String, String>): Pair<Int, String> {
         calls += "$method $url"
         lag(url).let { if (it > 0) kotlinx.coroutines.delay(it) }
         return when {
             "api.theporndb.net" in url -> tpdb(url, headers)
-            "sukebei" in url -> 200 to sukebei
+            "sukebei" in url -> {
+                inFlight++
+                maxInFlight = maxOf(maxInFlight, inFlight)
+                kotlinx.coroutines.delay(5) // long enough for a parallel caller to overlap
+                inFlight--
+                200 to sukebeiBy(java.net.URLDecoder.decode(Regex("[?&]q=([^&]*)").find(url)!!.groupValues[1], "UTF-8"))
+            }
             "/torrents/addMagnet" in url -> 201 to """{"id":"${form.getValue("magnet").substringAfterLast(':')}"}"""
             "/torrents/selectFiles" in url -> if (failSelect) 500 to "{}" else 204 to ""
             "/torrents/info/" in url -> {

@@ -49,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -115,11 +116,11 @@ private val tints = listOf(0xFF2A1D14, 0xFF1B1B1B, 0xFF121A24, 0xFF22160F, 0xFF1
 
 /** A real picture when TPDB gave a url, else a dark block with the code (also what the screenshots show). */
 @Composable
-fun Poster(t: Title, modifier: Modifier = Modifier, big: Boolean = true) {
+fun Poster(t: Title, modifier: Modifier = Modifier, big: Boolean = true, codeSize: Int = if (big) 18 else 9) {
     Box(modifier.background(Brush.verticalGradient(listOf(tints[t.code.hashCode().absoluteValue % tints.size], Color.Black))).clipToBounds()) {
         t.poster?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black)))
-        Txt(t.code, if (big) 18 else 9, weight = FontWeight.Bold, mono = true, maxLines = 1, modifier = Modifier.align(Alignment.BottomStart).padding(if (big) 10.dp else 4.dp))
+        Txt(t.code, codeSize, weight = FontWeight.Bold, mono = true, maxLines = 1, modifier = Modifier.align(Alignment.BottomStart).padding(if (big) 10.dp else 4.dp))
     }
 }
 
@@ -183,20 +184,81 @@ private fun Browse(app: AppState) {
             app.error != null && list.isEmpty() -> Notice(app.error!!, if (app.tpdbKey.isBlank()) "Open Settings" else "Try again") { if (app.tpdbKey.isBlank()) app.tab = Tab.Settings else app.requestLoad() }
             app.loading && list.isEmpty() -> Notice("Loading…")
             list.isEmpty() -> Notice(if (app.tag != null) "Nothing tagged \"${app.tag}\" in what is loaded. Load more, or pick another tag." else "ThePornDB has nothing for this.", if (app.hasMore) "Load more" else null) { app.requestLoad(true) }
-            else -> LazyVerticalGrid(GridCells.Adaptive(168.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(list, key = { it.id }) { t ->
-                    Column(Modifier.clickable { app.title = t }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Poster(t, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
-                        Txt(t.name, 13, weight = FontWeight.Medium, maxLines = 2, modifier = Modifier.padding(end = 4.dp))
-                        Txt(t.date, 11, Look.muted, mono = true)
-                    }
+            else -> Shelves(app, list)
+        }
+    }
+}
+
+/** D "Two shelves": what Sukebei has now (big covers), then what it does not have yet (small, dimmed). */
+@Composable
+private fun Shelves(app: AppState, list: List<Title>) {
+    val playable = app.playableShown
+    val coming = app.comingShown
+    val checking = list.count { it.code in app.pending }
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 1000
+    val big = if (wide) 4 else 6 // spans of a 24-span grid: 6 or 4 big covers per row
+    val small = if (wide) 3 else 4
+    val full = GridItemSpan(24)
+    LazyVerticalGrid(GridCells.Fixed(24), Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item(span = { full }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Caps("Playable now", 18, Look.accent, FontWeight.Medium)
+                Spacer(Modifier.width(14.dp))
+                Txt(if (app.hideComing && checking > 0) "${playable.size} · checking $checking more…" else "${playable.size} of ${list.size}", 14, Look.muted, mono = true)
+                Spacer(Modifier.weight(1f))
+                if (app.hideComing) HideSwitch(app)
+            }
+        }
+        items(playable, key = { "p" + it.id }, span = { GridItemSpan(big) }) { t ->
+            val a = app.availOf(t.code) as Avail.Playable
+            Column(Modifier.clickable { app.title = t }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Poster(t, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
+                Txt(t.name, 13, weight = FontWeight.Medium, maxLines = 2, modifier = Modifier.padding(end = 4.dp))
+                Txt("${a.best} seeders" + if (a.rd) " · RD ✓" else "", 11, Look.green, mono = true)
+            }
+        }
+        if (app.hideComing && checking > 0) item(span = { GridItemSpan(big) }) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Look.block(6)), Alignment.Center) { Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) { ProgressLine(Modifier.width(90.dp)); Txt("checking $checking more…", 11, Look.muted, mono = true) } }
+        }
+        if (!app.hideComing) {
+            item(span = { full }) {
+                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Caps("Coming to Sukebei", 18, Look.accent, FontWeight.Medium)
+                    Spacer(Modifier.width(14.dp))
+                    val notYet = coming.count { app.availOf(it.code) == Avail.NotYet }
+                    val unknown = coming.count { app.availOf(it.code) == Avail.Unknown }
+                    Txt("$notYet not yet · $checking checking" + (if (unknown > 0) " · $unknown unknown" else "") + " · checked again every 6 h", 14, Look.muted, mono = true)
+                    Spacer(Modifier.weight(1f))
+                    HideSwitch(app)
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    if (app.error != null) Notice(app.error!!)
-                    else if (app.hasMore) Box(Modifier.padding(vertical = 8.dp)) { Btn(if (app.loading) "Loading…" else "Load more", enabled = !app.loading, modifier = Modifier.width(220.dp)) { app.requestLoad(true) } }
+            }
+            items(coming, key = { "c" + it.id }, span = { GridItemSpan(small) }) { t ->
+                val state = app.availOf(t.code)
+                Column(Modifier.clickable { app.title = t }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box {
+                        Poster(t, Modifier.fillMaxWidth().aspectRatio(1.5f).alpha(if (state == Avail.Checking) 0.9f else 0.45f), codeSize = 14)
+                        if (state == Avail.Checking) ProgressLine(Modifier.align(Alignment.BottomStart).fillMaxWidth())
+                    }
+                    Txt(if (state == Avail.Checking) "checking…" else if (state == Avail.Unknown) "couldn't check" else t.date, 11, if (state == Avail.Checking) Look.accent else Look.muted, mono = true)
                 }
             }
         }
+        item(span = { full }) {
+            if (app.error != null) Notice(app.error!!)
+            else if (app.hasMore) Box(Modifier.padding(vertical = 8.dp)) { Btn(if (app.loading) "Loading…" else "Load more", enabled = !app.loading, modifier = Modifier.width(220.dp)) { app.requestLoad(true) } }
+        }
+    }
+}
+
+/** The thin accent line of a title being checked, on a 12 % track. */
+@Composable
+private fun ProgressLine(modifier: Modifier = Modifier) = Box(modifier.height(3.dp).background(Look.block(12))) { Box(Modifier.fillMaxWidth(0.4f).height(3.dp).background(Look.accent)) }
+
+@Composable
+private fun HideSwitch(app: AppState) = Row(Modifier.clickable { app.toggleHideComing() }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Caps("Hide coming", 13, Look.text, FontWeight.Medium, 1.sp)
+    Box(Modifier.width(54.dp).height(28.dp).background(if (app.hideComing) Look.text else Look.block(16)).padding(4.dp)) {
+        Box(Modifier.size(20.dp).align(if (app.hideComing) Alignment.CenterEnd else Alignment.CenterStart).background(if (app.hideComing) Look.ground else Look.muted))
     }
 }
 
@@ -300,6 +362,7 @@ private fun LazyListScope.section(label: String, rows: List<Hit>, pick: (Hit) ->
 @Composable
 private fun MyList(app: AppState) {
     app.storeVersion // read here so the lists redraw after a change
+    LaunchedEffect(Unit) { app.checkToWatch() } // asks Sukebei again about the titles to watch (the 6 h rule decides which)
     val toWatch = app.store.toWatch()
     val watched = app.store.watched()
     val rated = app.store.rated()
@@ -317,7 +380,13 @@ private fun MyList(app: AppState) {
             LTab.Ratings -> "No ratings yet. Open a title and tap Rate."
         })
         LazyVerticalGrid(GridCells.Adaptive(380.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            items(shown, key = { "l" + it.title.id }) { s -> SavedRow(app, s, stars = app.listTab != LTab.ToWatch) }
+            if (app.listTab == LTab.ToWatch) {
+                val (now, waiting) = shown.partition { app.availOf(it.title.code) is Avail.Playable }
+                if (now.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Caps("Now on Sukebei · ${now.size}", 12, modifier = Modifier.padding(bottom = 4.dp)) }
+                items(now, key = { "n" + it.title.id }) { s -> SavedRow(app, s, stars = false) }
+                if (waiting.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Caps("Waiting for Sukebei · ${waiting.size}", 12, Look.muted, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)) }
+                items(waiting, key = { "w" + it.title.id }) { s -> SavedRow(app, s, stars = false) }
+            } else items(shown, key = { "l" + it.title.id }) { s -> SavedRow(app, s, stars = true) }
             if (recent.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) { Caps("Recently played", 12, modifier = Modifier.padding(top = 18.dp, bottom = 6.dp)) }
                 items(recent, key = { "h" + it.title.id }) { s -> SavedRow(app, s, stars = true) }
@@ -327,16 +396,26 @@ private fun MyList(app: AppState) {
 }
 
 @Composable
-private fun SavedRow(app: AppState, s: Saved, stars: Boolean) =
-    Row(Modifier.fillMaxWidth().background(Look.block(6)).clickable { app.tab = Tab.Browse; app.title = s.title }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun SavedRow(app: AppState, s: Saved, stars: Boolean) {
+    val a = if (s.toWatch) app.availOf(s.title.code) else null
+    val dim = a != null && a !is Avail.Playable
+    Row(Modifier.fillMaxWidth().alpha(if (dim) 0.6f else 1f).background(Look.block(6)).clickable { app.tab = Tab.Browse; app.title = s.title }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Poster(s.title, Modifier.width(56.dp).aspectRatio(2f / 3f), big = false)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Txt(s.title.code, 14, Look.accent, FontWeight.Bold, mono = true)
             Txt(s.title.name, 15, weight = FontWeight.Medium, maxLines = 1)
             Txt(listOfNotNull(s.title.actresses.firstOrNull(), s.title.date.ifEmpty { null }).joinToString(" · "), 12, Look.muted, maxLines = 1)
         }
-        if (stars && s.rating > 0) Stars(s.rating, 16) else if (s.watched) Txt("WATCHED", 11, Look.green, mono = true)
+        when {
+            a is Avail.Playable -> Txt("${a.best} seeders" + if (a.rd) " · RD ✓" else "", 11, Look.green, mono = true)
+            a == Avail.Checking -> Txt("checking…", 11, Look.accent, mono = true)
+            a == Avail.NotYet -> Txt("not yet", 11, Look.muted, mono = true)
+            a == Avail.Unknown -> Txt("couldn't check", 11, Look.muted, mono = true)
+            stars && s.rating > 0 -> Stars(s.rating, 16)
+            s.watched -> Txt("WATCHED", 11, Look.green, mono = true)
+        }
     }
+}
 
 // ---- Settings ----
 
