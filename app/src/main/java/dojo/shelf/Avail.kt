@@ -75,5 +75,7 @@ fun namesCode(title: String, code: String): Boolean {
     val m = Regex("""^(.*?)[-_. ]?(\d+)$""").find(code.trim()) ?: return title.contains(code, ignoreCase = true)
     val prefix = m.groupValues[1]
     val num = m.groupValues[2].trimStart('0').ifEmpty { "0" }
-    return Regex("(?<![A-Za-z])" + Regex.escape(prefix) + "[-_. ]?0*" + num + """(?!\d)""", RegexOption.IGNORE_CASE).containsMatchIn(title)
+    // a digit may come before a letter prefix (h_1234abc00123), never before a number-only code (1234567 in 91234567)
+    val before = if (prefix.firstOrNull()?.isLetter() == true) "(?<![A-Za-z])" else "(?<![A-Za-z0-9])"
+    return Regex(before + Regex.escape(prefix) + "[-_. ]?0*" + num + """(?!\d)""", RegexOption.IGNORE_CASE).containsMatchIn(title)
 }

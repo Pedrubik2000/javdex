@@ -269,7 +269,7 @@ class AppState(
                 setRow(hash) { it.copy(cached = id != null, torrentId = id) }
                 // the shelves show RD ✓ for it, counting only the results that really name this code
                 val named = rows.filter { namesCode(it.torrent.title, t.code) }
-                if (id != null && named.any { it.torrent.hash == hash }) { avail.markRd(t.code, named.size, named.maxOf { it.torrent.seeders }); availVersion++ }
+                if (id != null && named.any { it.torrent.hash == hash }) { avail.markRd(t.code, named.size, named.maxOf { it.torrent.seeders }); failed -= t.code; availVersion++ }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) { // this one failed: say so once, go on with the next

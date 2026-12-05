@@ -150,9 +150,10 @@ class AvailTest {
 
     @Test fun codeMatchingUsesBoundaries() {
         val yes = listOf("ABC-00123" to "ABC-123", "abc00123" to "ABC-123", "h_1234abc00123" to "ABC-123", "ABC_123" to "ABC-123", "ABC.123" to "ABC-123",
-            "ABC 123" to "ABC-123", "[grp] ABC-123C 1080p" to "ABC-123", "ABC-123ch" to "ABC-123", "SSIS-100" to "SSIS-100")
+            "ABC 123" to "ABC-123", "[grp] ABC-123C 1080p" to "ABC-123", "ABC-123ch" to "ABC-123", "SSIS-100" to "SSIS-100", "+++ [LTX] SNOS-509 x" to "SNOS-509", "FC2 1234567" to "1234567", "FC2-PPV-1234567" to "1234567")
         yes.forEach { (title, code) -> assertTrue("$title should name $code", namesCode(title, code)) }
-        val no = listOf("SSIS-1001" to "SSIS-100", "ABC-1234" to "ABC-123", "XABC-123" to "ABC-123", "ABC-12" to "ABC-123", "SSIS-099" to "SSIS-100")
+        val no = listOf("SSIS-1001" to "SSIS-100", "ABC-1234" to "ABC-123", "XABC-123" to "ABC-123", "ABC-12" to "ABC-123", "SSIS-099" to "SSIS-100",
+            "91234567" to "1234567")
         no.forEach { (title, code) -> assertFalse("$title should not name $code", namesCode(title, code)) }
     }
 
