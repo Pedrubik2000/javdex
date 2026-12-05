@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
@@ -31,7 +33,8 @@ class AppState(
     private val rdPause: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
     availFile: java.io.File? = null,
     now: () -> Long = System::currentTimeMillis,
-    private val gapMs: Long = 300, // between two Sukebei questions: it rate-limits
+    private val gapMs: Long = 1_000, // between two Sukebei questions: it rate-limits
+    private val errorPauseMs: Long = 2_000,
     hideComing: Boolean = false,
     private val persistHide: (Boolean) -> Unit = {},
 ) {
@@ -63,6 +66,8 @@ class AppState(
     var availVersion by mutableIntStateOf(0)
         private set
     private val queue = ArrayDeque<String>()
+    private val failed = HashSet<String>() // the last check of these failed: shown as "couldn't check", whatever an older answer said
+    private var blockedUntil = 0L // Sukebei said 429: no questions until then
     private var running = false
     private var worker: Job? = null
     private var extraPages = 0
@@ -72,6 +77,7 @@ class AppState(
         val e = avail.get(code)
         return when {
             code in pending -> Avail.Checking
+            code in failed -> Avail.Unknown
             e != null && avail.fresh(code) -> if (e.playable) Avail.Playable(e.n, e.best, e.rd) else Avail.NotYet
             e != null && !e.playable -> Avail.NotYet // older than 6 h: shown as before while it waits to be asked again
             else -> Avail.Unknown
@@ -80,6 +86,7 @@ class AppState(
 
     /** Titles still to ask about go to the FRONT (the newest load first), in the order given. */
     fun enqueue(codes: List<String>) {
+        if (avail.nowMs() < blockedUntil) return
         val fresh = codes.distinct().filter { it !in pending && !avail.fresh(it) }
         if (fresh.isEmpty()) return
         queue.addAll(0, fresh)
@@ -91,26 +98,43 @@ class AppState(
     }
 
     private suspend fun runQueue() {
+        var errors = 0 // in a row
+        var gaveUp = false
         try {
             while (queue.isNotEmpty()) {
                 val code = queue.removeFirst()
                 var pause = gapMs
                 try {
-                    val found = Sukebei.search(http, code).filter { namesCode(it.title, code) }
+                    // the network and the XML parsing stay off the main thread
+                    val found = withContext(Dispatchers.Default) { Sukebei.search(http, code).filter { namesCode(it.title, code) } }
                     avail.put(code, AvailCache.Entry(found.isNotEmpty(), found.size, found.maxOfOrNull { it.seeders } ?: 0, avail.nowMs(), avail.get(code)?.rd == true))
+                    failed -= code
+                    errors = 0
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) { // unknown, NOT "not yet": nothing is stored, it is asked again on the next load
-                    pause = gapMs + 2_000
+                    failed += code
+                    errors++
+                    pause = gapMs + errorPauseMs
+                    if (e.message.orEmpty().contains("HTTP 429")) { // rate limited: stop for 10 minutes
+                        blockedUntil = avail.nowMs() + 10 * 60_000L
+                        gaveUp = true
+                    } else if (errors >= 3) gaveUp = true // Sukebei is down or unhappy: stop asking
                 }
                 pending = pending - code
+                if (gaveUp) {
+                    queue.clear()
+                    pending = emptySet()
+                }
                 availVersion++
+                if (gaveUp) break
                 kotlinx.coroutines.delay(pause)
             }
         } finally {
             running = false
+            avail.flush() // once per run, not per code
         }
-        maybeFill()
+        if (!gaveUp) maybeFill()
     }
 
     /** My list opened: the titles to watch are asked about again (the 6 h rule decides which). */
@@ -243,7 +267,9 @@ class AppState(
                 val id = rd.cachedId(hash)
                 if (id != null) try { coroutineContext.ensureActive() } catch (e: CancellationException) { rd.delete(id); throw e }
                 setRow(hash) { it.copy(cached = id != null, torrentId = id) }
-                if (id != null) { avail.markRd(t.code, rows.size, rows.maxOf { it.torrent.seeders }); availVersion++ } // the shelves show RD ✓ for it
+                // the shelves show RD ✓ for it, counting only the results that really name this code
+                val named = rows.filter { namesCode(it.torrent.title, t.code) }
+                if (id != null && named.any { it.torrent.hash == hash }) { avail.markRd(t.code, named.size, named.maxOf { it.torrent.seeders }); availVersion++ }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) { // this one failed: say so once, go on with the next

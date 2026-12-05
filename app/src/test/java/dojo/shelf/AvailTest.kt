@@ -42,7 +42,7 @@ class AvailTest {
 
     @Test fun cacheSurvivesARestartAndABadFileStartsEmpty() {
         val f = tmp.newFile("avail.json").also { it.delete() }
-        AvailCache(f).put("A-1", AvailCache.Entry(true, 3, 40, System.currentTimeMillis(), rd = true))
+        AvailCache(f).apply { put("A-1", AvailCache.Entry(true, 3, 40, System.currentTimeMillis(), rd = true)); flush() }
         assertEquals(3, AvailCache(f).get("A-1")!!.n)
         assertTrue(AvailCache(f).get("A-1")!!.rd)
         f.writeText("{\"A-1\":{\"p\":tr")
@@ -90,7 +90,7 @@ class AvailTest {
     @Test fun anErrorIsUnknownNotNotYet() = runBlocking {
         val titles = FakeNet.fakeTitles(2)
         val net = FakeNet(titles, sukebeiBy = { "<html><body>Rate limited<br>" }) // not RSS: cannot be read
-        val app = AppState(net, Store(), "good", scope = scope(), gapMs = 0)
+        val app = AppState(net, Store(), "good", scope = scope(), gapMs = 0, errorPauseMs = 0)
         app.load()
         idle(app)
         assertEquals(Avail.Unknown, app.availOf(titles[0].code))
@@ -146,5 +146,77 @@ class AvailTest {
         app.title = t
         app.openPlay(t)
         assertEquals(Avail.Playable(1, 7, true), app.availOf("ABC-123"))
+    }
+
+    @Test fun codeMatchingUsesBoundaries() {
+        val yes = listOf("ABC-00123" to "ABC-123", "abc00123" to "ABC-123", "h_1234abc00123" to "ABC-123", "ABC_123" to "ABC-123", "ABC.123" to "ABC-123",
+            "ABC 123" to "ABC-123", "[grp] ABC-123C 1080p" to "ABC-123", "ABC-123ch" to "ABC-123", "SSIS-100" to "SSIS-100")
+        yes.forEach { (title, code) -> assertTrue("$title should name $code", namesCode(title, code)) }
+        val no = listOf("SSIS-1001" to "SSIS-100", "ABC-1234" to "ABC-123", "XABC-123" to "ABC-123", "ABC-12" to "ABC-123", "SSIS-099" to "SSIS-100")
+        no.forEach { (title, code) -> assertFalse("$title should not name $code", namesCode(title, code)) }
+    }
+
+    @Test fun threeErrorsInARowStopTheQueueAndTheAutoFill() = runBlocking {
+        val net = FakeNet(FakeNet.fakeTitles(40), sukebeiBy = { "<html>oops<br>" })
+        val app = AppState(net, Store(), "good", scope = scope(), gapMs = 0, errorPauseMs = 0, hideComing = true)
+        app.load()
+        idle(app)
+        assertEquals(3, sukebeiCalls(net)) // three failures, then it gives up
+        assertTrue(app.pending.isEmpty())
+        assertEquals(24, app.items.size) // and does not read more pages to ask about
+        assertEquals(Avail.Unknown, app.availOf(app.items[0].code))
+    }
+
+    @Test fun a429StopsForTenMinutes() = runBlocking {
+        var t = 50_000_000L
+        val titles = FakeNet.fakeTitles(10)
+        val net = FakeNet(titles, sukebeiStatus = 429)
+        val app = AppState(net, Store(), "good", scope = scope(), now = { t }, gapMs = 0, errorPauseMs = 0)
+        app.enqueue(titles.map { it.code }); idle(app)
+        assertEquals(1, sukebeiCalls(net))
+        assertTrue(app.pending.isEmpty())
+        t += 9 * 60_000L
+        app.enqueue(titles.map { it.code }); idle(app)
+        assertEquals(1, sukebeiCalls(net)) // still blocked
+        t += 2 * 60_000L
+        app.enqueue(listOf(titles[0].code)); idle(app)
+        assertEquals(2, sukebeiCalls(net)) // 11 min: allowed again
+    }
+
+    @Test fun aFailedCheckOverAnOldNotYetShowsUnknown() = runBlocking {
+        var t = 10_000_000L
+        val titles = FakeNet.fakeTitles(1)
+        var ok = true
+        val net = FakeNet(titles, sukebeiBy = { if (ok) EMPTY else "<html>x<br>" })
+        val app = AppState(net, Store(), "good", scope = scope(), now = { t }, gapMs = 0, errorPauseMs = 0)
+        app.enqueue(listOf(titles[0].code)); idle(app)
+        assertEquals(Avail.NotYet, app.availOf(titles[0].code))
+        ok = false
+        t += 7 * 3_600_000L
+        app.enqueue(listOf(titles[0].code)); idle(app)
+        assertEquals(Avail.Unknown, app.availOf(titles[0].code)) // not the old "not yet"
+    }
+
+    @Test fun fileIsWrittenOnceAndOldEntriesAreDropped() = runBlocking {
+        val file = tmp.newFile("avail.json").also { it.delete() }
+        var t = 100_000_000_000L
+        val titles = FakeNet.fakeTitles(5)
+        val app = AppState(FakeNet(titles, sukebeiBy = { EMPTY }), Store(), "good", scope = scope(), availFile = file, now = { t }, gapMs = 0)
+        app.enqueue(titles.map { it.code }); idle(app)
+        assertTrue(file.exists())
+        assertEquals(5, AvailCache(file) { t }.let { c -> titles.count { c.get(it.code) != null } })
+        assertEquals(0, AvailCache(file) { t + 31 * 24 * 3_600_000L }.let { c -> titles.count { c.get(it.code) != null } }) // older than 30 days: gone
+    }
+
+    @Test fun rdMarkCountsOnlyResultsThatNameTheCode() = runBlocking {
+        val xml = """<rss xmlns:nyaa="https://sukebei.nyaa.si/xmlns/nyaa"><channel>""" +
+            "<item><title>ABC-1234 other</title><nyaa:seeders>99</nyaa:seeders><nyaa:infoHash>hx</nyaa:infoHash><nyaa:size>1 GiB</nyaa:size></item>" +
+            "<item><title>ABC-123 real</title><nyaa:seeders>7</nyaa:seeders><nyaa:infoHash>hy</nyaa:infoHash><nyaa:size>1 GiB</nyaa:size></item></channel></rss>"
+        val net = FakeNet(sukebei = xml, cachedHashes = setOf("hx", "hy"))
+        val app = AppState(net, Store(), "good", "tok", scope = scope(), rdPause = {}, gapMs = 0)
+        val t = FakeNet.fakeTitles(1)[0].copy(code = "ABC-123")
+        app.title = t
+        app.openPlay(t)
+        assertEquals(Avail.Playable(1, 7, true), app.availOf("ABC-123")) // the 99-seeder ABC-1234 is not counted
     }
 }

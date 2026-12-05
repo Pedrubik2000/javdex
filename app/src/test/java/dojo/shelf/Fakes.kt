@@ -7,6 +7,7 @@ import org.json.JSONObject
 class FakeNet(
     val titles: List<Title> = emptyList(),
     val sukebei: String = "",
+    val sukebeiStatus: Int = 200,
     val sukebeiBy: (String) -> String = { sukebei },
     val cachedHashes: Set<String> = emptySet(),
     val failSelect: Boolean = false,
@@ -28,7 +29,7 @@ class FakeNet(
                 maxInFlight = maxOf(maxInFlight, inFlight)
                 kotlinx.coroutines.delay(5) // long enough for a parallel caller to overlap
                 inFlight--
-                200 to sukebeiBy(java.net.URLDecoder.decode(Regex("[?&]q=([^&]*)").find(url)!!.groupValues[1], "UTF-8"))
+                sukebeiStatus to if (sukebeiStatus == 200) sukebeiBy(java.net.URLDecoder.decode(Regex("[?&]q=([^&]*)").find(url)!!.groupValues[1], "UTF-8")) else ""
             }
             "/torrents/addMagnet" in url -> 201 to """{"id":"${form.getValue("magnet").substringAfterLast(':')}"}"""
             "/torrents/selectFiles" in url -> if (failSelect) 500 to "{}" else 204 to ""

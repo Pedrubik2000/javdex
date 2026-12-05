@@ -25,6 +25,7 @@ class AvailCache(private val file: File? = null, private val now: () -> Long = S
         if (file?.exists() == true) try {
             val o = JSONObject(file.readText())
             o.keys().forEach { k -> o.getJSONObject(k).let { all[k] = Entry(it.getBoolean("p"), it.getInt("n"), it.getInt("b"), it.getLong("t"), it.optBoolean("rd")) } }
+            all.values.removeAll { now() - it.at > DAYS_30 } // old answers are dropped, the file does not grow for ever
         } catch (e: Exception) {
             all.clear()
             file.renameTo(File(file.path + ".bad"))
@@ -38,15 +39,18 @@ class AvailCache(private val file: File? = null, private val now: () -> Long = S
     /** Still good: no new question needed. */
     fun fresh(code: String): Boolean = all[code]?.let { now() - it.at < if (it.playable) DAYS_7 else HOURS_6 } ?: false
 
+    /** In memory only: [flush] writes the file (once when the queue is done, not per code). */
     fun put(code: String, e: Entry) {
         all[code] = e
-        save()
     }
 
     /** The Play sheet found [code] cached on Real-Debrid: the shelves show "RD ✓". */
-    fun markRd(code: String, n: Int, best: Int) = put(code, (all[code]?.takeIf { it.playable } ?: Entry(true, n, best, now())).copy(rd = true))
+    fun markRd(code: String, n: Int, best: Int) {
+        put(code, (all[code]?.takeIf { it.playable } ?: Entry(true, n, best, now())).copy(rd = true))
+        flush()
+    }
 
-    private fun save() {
+    fun flush() {
         val f = file ?: return
         val o = JSONObject()
         all.forEach { (k, e) -> o.put(k, JSONObject().put("p", e.playable).put("n", e.n).put("b", e.best).put("t", e.at).put("rd", e.rd)) }
@@ -58,8 +62,18 @@ class AvailCache(private val file: File? = null, private val now: () -> Long = S
     companion object {
         const val HOURS_6 = 6 * 3_600_000L
         const val DAYS_7 = 7 * 24 * 3_600_000L
+        const val DAYS_30 = 30 * 24 * 3_600_000L
     }
 }
 
-/** Does a Sukebei title really name this code? (the search is fuzzy: "ABC-123" also finds other things) */
-fun namesCode(title: String, code: String) = title.replace("-", "").replace(" ", "").contains(code.replace("-", ""), ignoreCase = true)
+/**
+ * Does a Sukebei title name this code? Prefix and number are matched on their own: "ABC-123" is also "ABC-00123",
+ * "abc00123", "ABC_123", "h_1234abc00123" or "ABC-123C", but not "ABC-1234" (more digits), "XABC-123" (a letter before the
+ * prefix) or "SSIS-1001" for "SSIS-100".
+ */
+fun namesCode(title: String, code: String): Boolean {
+    val m = Regex("""^(.*?)[-_. ]?(\d+)$""").find(code.trim()) ?: return title.contains(code, ignoreCase = true)
+    val prefix = m.groupValues[1]
+    val num = m.groupValues[2].trimStart('0').ifEmpty { "0" }
+    return Regex("(?<![A-Za-z])" + Regex.escape(prefix) + "[-_. ]?0*" + num + """(?!\d)""", RegexOption.IGNORE_CASE).containsMatchIn(title)
+}

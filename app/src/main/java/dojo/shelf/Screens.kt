@@ -210,7 +210,7 @@ private fun Shelves(app: AppState, list: List<Title>) {
             }
         }
         items(playable, key = { "p" + it.id }, span = { GridItemSpan(big) }) { t ->
-            val a = app.availOf(t.code) as Avail.Playable
+            val a = app.availOf(t.code) as? Avail.Playable ?: return@items // it may have expired since the list was made
             Column(Modifier.clickable { app.title = t }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Poster(t, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
                 Txt(t.name, 13, weight = FontWeight.Medium, maxLines = 2, modifier = Modifier.padding(end = 4.dp))
