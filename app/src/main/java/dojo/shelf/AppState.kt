@@ -4,6 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 
 enum class Tab { Browse, MyList, Settings }
 enum class BTab { Popular, New, Tags }
@@ -18,6 +26,7 @@ class AppState(
     val store: Store,
     tpdbKey: String = "",
     rdToken: String = "",
+    val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
     private val persist: (String, String) -> Unit = { _, _ -> },
     private val rdPause: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
 ) {
@@ -35,6 +44,9 @@ class AppState(
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     private var page = 1
+    private var loadJob: Job? = null
+    private var loadGen = 0
+    private var checkJob: Job? = null
 
     var title by mutableStateOf<Title?>(null)
     var playOpen by mutableStateOf(false)
@@ -65,8 +77,14 @@ class AppState(
         storeVersion++
     }
 
+    /** The UI's way to load: a new load cancels the one still running (a tab switch must not show the old tab's results). */
+    fun requestLoad(more: Boolean = false) {
+        loadJob?.cancel()
+        loadJob = scope.launch { load(more) }
+    }
+
     suspend fun load(more: Boolean = false) {
-        if (loading) return
+        val gen = ++loadGen
         loading = true
         error = null
         if (!more) {
@@ -79,27 +97,44 @@ class AppState(
             val pages = if (browseTab == BTab.Tags && query.isBlank() && !more) 3 else 1
             repeat(pages) {
                 val p = tpdb.browse(order, page++, query)
+                if (gen != loadGen) return
                 items = (items + p.items).distinctBy { it.id }
                 hasMore = p.hasMore
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ShelfError) {
-            error = e.message
+            if (gen == loadGen) error = e.message
         } catch (e: Exception) {
-            error = "Could not read ThePornDB's answer: ${e.message ?: e.javaClass.simpleName}"
+            if (gen == loadGen) error = "Could not read ThePornDB's answer: ${e.message ?: e.javaClass.simpleName}"
         } finally {
-            loading = false
+            if (gen == loadGen) loading = false
         }
     }
 
+    /** Plain words for whatever went wrong. */
+    private fun why(e: Exception) = (e as? ShelfError)?.message ?: "Got an answer nobody can read (${e.message ?: e.javaClass.simpleName})"
+
+    fun startPlay(t: Title) {
+        checkJob?.cancel()
+        checkJob = scope.launch { openPlay(t) }
+    }
+
+    private fun setRow(hash: String, change: (Hit) -> Hit) {
+        rows = rows.map { if (it.torrent.hash == hash) change(it) else it }
+    }
+
     suspend fun openPlay(t: Title) {
+        discardChecked()
         playOpen = true
-        rows = emptyList()
         playError = null
         playStatus = "Looking on Sukebei…"
         try {
             rows = Sukebei.search(http, t.code).map { Hit(it) }
-        } catch (e: ShelfError) {
-            playError = e.message
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            playError = why(e)
         }
         playStatus = null
         if (rows.isEmpty() || playError != null) return
@@ -108,28 +143,58 @@ class AppState(
             return
         }
         // the best few by seeders: is one of them already on Real-Debrid?
-        for (i in 0 until minOf(CHECKED, rows.size)) {
+        for (r in rows.take(CHECKED)) {
+            val hash = r.torrent.hash
             try {
-                val id = rd.cachedId(rows[i].torrent.hash)
-                rows = rows.mapIndexed { j, r -> if (j == i) r.copy(cached = id != null, torrentId = id) else r }
-            } catch (e: ShelfError) {
-                playError = e.message
-                return
+                val id = rd.cachedId(hash)
+                if (id != null) try { coroutineContext.ensureActive() } catch (e: CancellationException) { rd.delete(id); throw e }
+                setRow(hash) { it.copy(cached = id != null, torrentId = id) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { // this one failed: say so once, go on with the next
+                if (playError == null) playError = why(e)
+                setRow(hash) { it.copy(cached = false) }
             }
         }
     }
 
-    suspend fun pick(row: Hit) {
+    /** Deletes from Real-Debrid every torrent a cache check kept, except [keep]. */
+    private suspend fun discardChecked(keep: String? = null) {
+        val ids = rows.mapNotNull { it.torrentId }.filter { it != keep }
+        rows = rows.map { if (it.torrentId != null && it.torrentId != keep) it.copy(torrentId = null) else it }
+        ids.forEach { rd.delete(it) }
+    }
+
+    /** Closes the sheet: stops the check and removes what it left on Real-Debrid. */
+    fun closePlay() {
+        playOpen = false
+        checkJob?.cancel()
+        if (rows.any { it.torrentId != null }) scope.launch { discardChecked() }
+    }
+
+    fun requestPick(hash: String) {
+        if (playStatus == null) scope.launch { pick(hash) } // a second tap while one is working does nothing
+    }
+
+    suspend fun pick(hash: String) {
         val t = title ?: return
+        if (playStatus != null) return
         playError = null
-        playStatus = if (row.cached == true) "Real-Debrid has it: starting…" else "Sending it to Real-Debrid…"
+        playStatus = "Sending it to Real-Debrid…"
         try {
-            streamUrl = rd.streamUrl(row.torrent.hash, row.torrentId) { playStatus = it }
+            checkJob?.cancelAndJoin() // its torrent is deleted in the check's own finally; the row is read after it
+            val row = rows.firstOrNull { it.torrent.hash == hash } ?: return
+            if (row.cached == true) playStatus = "Real-Debrid has it: starting…"
+            discardChecked(keep = row.torrentId)
+            streamUrl = rd.streamUrl(hash, row.torrentId) { playStatus = it }
             changeStore { it.played(t) }
-        } catch (e: ShelfError) {
-            playError = e.message
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            playError = why(e)
+        } finally {
+            playStatus = null
         }
-        playStatus = null
     }
 
     fun closePlayer(finished: Boolean) {
@@ -140,7 +205,7 @@ class AppState(
     /** Back: closes the top layer; false when there is none. */
     fun back(): Boolean = when {
         streamUrl != null -> { streamUrl = null; true }
-        playOpen -> { playOpen = false; true }
+        playOpen -> { closePlay(); true }
         title != null -> { title = null; true }
         else -> false
     }

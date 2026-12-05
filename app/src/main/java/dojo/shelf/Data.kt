@@ -1,6 +1,9 @@
 package dojo.shelf
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -13,20 +16,21 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /** One HTTP call; a fake in the tests. Returns (status code, body). */
 fun interface Http {
-    fun call(method: String, url: String, headers: Map<String, String>, form: Map<String, String>): Pair<Int, String>
+    suspend fun call(method: String, url: String, headers: Map<String, String>, form: Map<String, String>): Pair<Int, String>
 }
 
 object OkHttpLayer : Http {
     private val client = OkHttpClient()
 
-    override fun call(method: String, url: String, headers: Map<String, String>, form: Map<String, String>): Pair<Int, String> {
+    // network on the IO threads, never the main one
+    override suspend fun call(method: String, url: String, headers: Map<String, String>, form: Map<String, String>): Pair<Int, String> = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Shelf)")
         headers.forEach { (k, v) -> req.header(k, v) }
         when (method) {
             "POST" -> req.post(FormBody.Builder().apply { form.forEach { add(it.key, it.value) } }.build())
             "DELETE" -> req.delete()
         }
-        client.newCall(req.build()).execute().use { return it.code to it.body!!.string() }
+        client.newCall(req.build()).execute().use { it.code to it.body!!.string() }
     }
 }
 
@@ -55,10 +59,12 @@ enum class Order(val param: String) { Released("recently_released"), Added("rece
 class Tpdb(private val http: Http, private val key: String, private val today: () -> LocalDate = { LocalDate.now() }) {
     private var pastStart: Int? = null
 
-    private fun get(query: String): String {
+    private suspend fun get(query: String): String {
         if (key.isBlank()) throw ShelfError("No ThePornDB key: add it in Settings")
         val (code, body) = try {
             http.call("GET", "https://api.theporndb.net/jav?$query", mapOf("Authorization" to "Bearer ${key.trim()}", "Accept" to "application/json"), emptyMap())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw ShelfError("Could not reach ThePornDB: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -76,7 +82,7 @@ class Tpdb(private val http: Http, private val key: String, private val today: (
     }
 
     /** Index (1-based) of the first title released today or earlier, by bisection with one-item pages. */
-    private fun pastStart(): Int = pastStart ?: run {
+    private suspend fun pastStart(): Int = pastStart ?: run {
         var lo = 1
         var hi = 10_000
         while (lo < hi) {
@@ -136,10 +142,12 @@ object Sukebei {
         }
     }
 
-    fun search(http: Http, code: String): List<Torrent> {
+    suspend fun search(http: Http, code: String): List<Torrent> {
         val q = java.net.URLEncoder.encode(code, "UTF-8")
         val (status, body) = try {
             http.call("GET", "https://sukebei.nyaa.si/?page=rss&q=$q&s=seeders&o=desc", emptyMap(), emptyMap())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw ShelfError("Could not reach Sukebei: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -157,10 +165,12 @@ class RealDebrid(
     private val stallPolls: Int = 120, // x pollMs
     private val pollMs: Long = 5_000,
 ) {
-    private fun api(method: String, path: String, form: Map<String, String> = emptyMap()): String {
+    private suspend fun api(method: String, path: String, form: Map<String, String> = emptyMap()): String {
         if (token.isBlank()) throw ShelfError("No Real-Debrid token: add it in Settings")
         val (code, body) = try {
             http.call(method, "https://api.real-debrid.com/rest/1.0$path", mapOf("Authorization" to "Bearer ${token.trim()}"), form)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw ShelfError("Could not reach Real-Debrid: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -169,24 +179,46 @@ class RealDebrid(
         return body
     }
 
-    private fun addAndSelect(hash: String): String {
+    private suspend fun addAndSelect(hash: String): String {
         val id = JSONObject(api("POST", "/torrents/addMagnet", mapOf("magnet" to "magnet:?xt=urn:btih:$hash"))).getString("id")
-        api("POST", "/torrents/selectFiles/$id", mapOf("files" to "all"))
+        try {
+            // selecting while RD still converts the magnet fails: wait until it is past magnet_conversion
+            var polls = 0
+            while (true) {
+                val status = info(id).getString("status")
+                if (status in DEAD) throw ShelfError("Real-Debrid could not read this magnet ($status)")
+                if (status != "magnet_conversion") break
+                if (++polls > 20) throw ShelfError("Real-Debrid is slow to read this magnet: try again later")
+                pause(1_000)
+            }
+            api("POST", "/torrents/selectFiles/$id", mapOf("files" to "all"))
+        } catch (e: Throwable) { // never leave the torrent behind on RD
+            delete(id)
+            throw e
+        }
         return id
     }
 
-    private fun info(id: String) = JSONObject(api("GET", "/torrents/info/$id"))
+    private suspend fun info(id: String) = JSONObject(api("GET", "/torrents/info/$id"))
+
+    /** Removes a torrent from the RD account; also runs for a cancelled caller, never throws. */
+    suspend fun delete(id: String) = withContext(NonCancellable) { runCatching { api("DELETE", "/torrents/delete/$id") }; Unit }
 
     /**
      * RD turned its instantAvailability off, so "cached" = add the magnet, select the files and see whether it is
-     * already "downloaded". A torrent that is not is removed again. Returns the torrent id when cached.
+     * already "downloaded". A torrent that is not (or a cancelled check) is removed again. Returns the torrent id
+     * when cached: the caller must delete it if it does not play it.
      */
     suspend fun cachedId(hash: String): String? {
         val id = addAndSelect(hash)
-        pause(1_500)
-        if (info(id).getString("status") == "downloaded") return id
-        runCatching { api("DELETE", "/torrents/delete/$id") }
-        return null
+        var keep = false
+        try {
+            pause(1_500)
+            if (info(id).getString("status") == "downloaded") { keep = true; return id }
+            return null
+        } finally {
+            if (!keep) delete(id)
+        }
     }
 
     /** Direct link of the biggest video of the torrent [hash] (or of the already added [knownId]); waits while RD fetches it. */
@@ -196,8 +228,8 @@ class RealDebrid(
         while (true) {
             val info = info(id)
             when (val s = info.getString("status")) {
-                "downloaded" -> return unrestrict(biggestVideoLink(info))
-                "magnet_error", "error", "virus", "dead" -> throw ShelfError("Real-Debrid could not get this torrent ($s): pick another one")
+                "downloaded" -> return playable(info)
+                in DEAD -> throw ShelfError("Real-Debrid could not get this torrent ($s): pick another one")
                 else -> {
                     onStatus("Real-Debrid is fetching it: $s ${info.optInt("progress")}%")
                     if (++polls > stallPolls) throw ShelfError("Real-Debrid got nothing more of this torrent: pick another one, or try later")
@@ -207,17 +239,26 @@ class RealDebrid(
         }
     }
 
-    private fun biggestVideoLink(info: JSONObject): String {
+    private val video = Regex("""(?i)\.(mkv|mp4|avi|wmv|m2ts|ts|mov|m4v)$""")
+
+    /** Biggest video first; every link is checked by the file name RD gives, so a .rar or .nfo never reaches the player. */
+    private suspend fun playable(info: JSONObject): String {
         val files = info.getJSONArray("files").let { a -> List(a.length()) { a.getJSONObject(it) } }.filter { it.getInt("selected") == 1 }
         val links = info.getJSONArray("links").let { a -> List(a.length()) { a.getString(it) } }
-        // ponytail: assumes one link per selected file (RD's usual); a torrent RD packs into one archive has fewer links, then the first is used
-        if (links.size != files.size) return links.first()
-        val video = Regex("(?i)\\.(mkv|mp4|avi|wmv|m2ts|ts|mov|m4v)$")
-        val pool = files.indices.filter { video.containsMatchIn(files[it].getString("path")) }.ifEmpty { files.indices.toList() }
-        return links[pool.maxBy { files[it].getLong("bytes") }]
+        // ponytail: assumes one link per selected file (RD's usual); a torrent RD packs into an archive has fewer links, then each is tried
+        val order = if (links.size == files.size) {
+            files.indices.filter { video.containsMatchIn(files[it].getString("path")) }.sortedByDescending { files[it].getLong("bytes") }.map { links[it] }
+        } else links
+        for (link in order.take(4)) {
+            val u = JSONObject(api("POST", "/unrestrict/link", mapOf("link" to link)))
+            if (video.containsMatchIn(u.getString("filename"))) return u.getString("download")
+        }
+        throw ShelfError("This torrent has no video file Real-Debrid can stream (an archive?): pick another one")
     }
 
-    private fun unrestrict(link: String) = JSONObject(api("POST", "/unrestrict/link", mapOf("link" to link))).getString("download")
+    private companion object {
+        val DEAD = setOf("magnet_error", "error", "virus", "dead")
+    }
 }
 
 // ---- Local list: a JSON file, no server ----
@@ -234,7 +275,12 @@ class Store(private val file: File? = null) {
     private val all = LinkedHashMap<String, Saved>()
 
     init {
-        if (file?.exists() == true) JSONArray(file.readText()).let { a -> repeat(a.length()) { read(a.getJSONObject(it)).let { s -> all[s.title.id] = s } } }
+        if (file?.exists() == true) try {
+            JSONArray(file.readText()).let { a -> repeat(a.length()) { read(a.getJSONObject(it)).let { s -> all[s.title.id] = s } } }
+        } catch (e: Exception) { // a cut or damaged file: keep it for a look and start empty instead of crashing every start
+            all.clear()
+            file.renameTo(File(file.path + ".bad"))
+        }
     }
 
     fun get(t: Title) = all[t.id] ?: Saved(t)
@@ -245,7 +291,11 @@ class Store(private val file: File? = null) {
 
     private fun edit(t: Title, change: (Saved) -> Saved) {
         all[t.id] = change(get(t))
-        file?.writeText(JSONArray(all.values.map { write(it) }).toString())
+        file?.let { // write beside it, then rename: a crash mid-write leaves the old file whole
+            val tmp = File(it.path + ".tmp")
+            tmp.writeText(JSONArray(all.values.map { s -> write(s) }).toString())
+            java.nio.file.Files.move(tmp.toPath(), it.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        }
     }
 
     fun toggleToWatch(t: Title) = edit(t) { it.copy(toWatch = !it.toWatch) }

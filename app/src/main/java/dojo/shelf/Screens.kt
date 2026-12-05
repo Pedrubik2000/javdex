@@ -100,7 +100,7 @@ private fun Nav(app: AppState, land: Boolean) {
         val bar = Modifier.drawBehind {
             if (on) drawRect(Look.accent, size = if (land) Size(3.dp.toPx(), size.height) else Size(size.width, 3.dp.toPx()))
         }
-        Column(m.then(bar).clickable { app.tab = tab; app.title = null; app.playOpen = false }.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(m.then(bar).clickable { app.tab = tab; app.title = null; app.closePlay() }.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Icon(icon, label, Modifier.size(24.dp), c)
             Caps(label, 11, c, FontWeight.Medium, 0.9.sp)
         }
@@ -160,19 +160,19 @@ private fun Notice(text: String, action: String? = null, onAction: () -> Unit = 
 private fun Browse(app: AppState) {
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(app.query.isNotBlank()) }
-    LaunchedEffect(app.browseTab) { if (app.items.isEmpty() && app.error == null) app.load() }
+    LaunchedEffect(app.browseTab) { if (app.items.isEmpty() && app.error == null) app.requestLoad() }
     Column(Modifier.fillMaxSize()) {
         Header("Browse", tabs = {
-            BTab.entries.forEach { t -> TabLabel(t.name, app.browseTab == t) { app.browseTab = t; app.tag = null; scope.launch { app.load() } } }
+            BTab.entries.forEach { t -> TabLabel(t.name, app.browseTab == t) { app.browseTab = t; app.tag = null; app.requestLoad() } }
         }, end = {
-            Btn(if (searching) "Close" else "Search") { searching = !searching; if (!searching && app.query.isNotBlank()) { app.query = ""; scope.launch { app.load() } } }
+            Btn(if (searching) "Close" else "Search") { searching = !searching; if (!searching && app.query.isNotBlank()) { app.query = ""; app.requestLoad() } }
         })
         if (searching) Row(Modifier.padding(horizontal = 24.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).background(Look.block(14)).padding(14.dp)) {
                 if (app.query.isEmpty()) Txt("Code, title or actress", 15, Look.muted)
                 BasicTextField(app.query, { app.query = it }, textStyle = TextStyle(Look.text, 15.sp, fontFamily = Look.ui), cursorBrush = SolidColor(Look.accent), singleLine = true, modifier = Modifier.fillMaxWidth())
             }
-            Btn("Go", true) { scope.launch { app.load() } }
+            Btn("Go", true) { app.requestLoad() }
         }
         if (app.tagChips.isNotEmpty()) LazyRow(Modifier.padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             item { Chip("All", app.tag == null) { app.tag = null } }
@@ -180,9 +180,9 @@ private fun Browse(app: AppState) {
         }
         val list = app.shown
         when {
-            app.error != null && list.isEmpty() -> Notice(app.error!!, if (app.tpdbKey.isBlank()) "Open Settings" else "Try again") { if (app.tpdbKey.isBlank()) app.tab = Tab.Settings else scope.launch { app.load() } }
+            app.error != null && list.isEmpty() -> Notice(app.error!!, if (app.tpdbKey.isBlank()) "Open Settings" else "Try again") { if (app.tpdbKey.isBlank()) app.tab = Tab.Settings else app.requestLoad() }
             app.loading && list.isEmpty() -> Notice("Loading…")
-            list.isEmpty() -> Notice(if (app.tag != null) "Nothing tagged \"${app.tag}\" in what is loaded. Load more, or pick another tag." else "ThePornDB has nothing for this.", if (app.hasMore) "Load more" else null) { scope.launch { app.load(true) } }
+            list.isEmpty() -> Notice(if (app.tag != null) "Nothing tagged \"${app.tag}\" in what is loaded. Load more, or pick another tag." else "ThePornDB has nothing for this.", if (app.hasMore) "Load more" else null) { app.requestLoad(true) }
             else -> LazyVerticalGrid(GridCells.Adaptive(168.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(list, key = { it.id }) { t ->
                     Column(Modifier.clickable { app.title = t }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -193,7 +193,7 @@ private fun Browse(app: AppState) {
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     if (app.error != null) Notice(app.error!!)
-                    else if (app.hasMore) Box(Modifier.padding(vertical = 8.dp)) { Btn(if (app.loading) "Loading…" else "Load more", enabled = !app.loading, modifier = Modifier.width(220.dp)) { scope.launch { app.load(true) } } }
+                    else if (app.hasMore) Box(Modifier.padding(vertical = 8.dp)) { Btn(if (app.loading) "Loading…" else "Load more", enabled = !app.loading, modifier = Modifier.width(220.dp)) { app.requestLoad(true) } }
                 }
             }
         }
@@ -204,7 +204,7 @@ private fun Browse(app: AppState) {
 
 @Composable
 private fun TitleScreen(app: AppState, t: Title, land: Boolean) {
-    val saved = app.store.get(t)
+    val saved = app.storeVersion.let { app.store.get(t) } // reads storeVersion here so this screen redraws after a change
     var rating by remember(t.id) { mutableStateOf(saved.rating > 0) }
     val info = @Composable {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -224,8 +224,7 @@ private fun TitleScreen(app: AppState, t: Title, land: Boolean) {
     }
     val actions = @Composable {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            val scope = rememberCoroutineScope()
-            Btn("▶  Play", true, modifier = Modifier.fillMaxWidth()) { app.playOpen = true; scope.launch { app.openPlay(t) } }
+            Btn("▶  Play", true, modifier = Modifier.fillMaxWidth()) { app.playOpen = true; app.startPlay(t) }
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Btn(if (saved.toWatch) "✓  To watch" else "+  To watch", modifier = Modifier.weight(1f)) { app.changeStore { it.toggleToWatch(t) } }
                 Btn("★  Rate", modifier = Modifier.weight(1f)) { rating = !rating }
@@ -235,7 +234,7 @@ private fun TitleScreen(app: AppState, t: Title, land: Boolean) {
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Box(Modifier.size(44.dp).background(Look.block(10)).clickable { app.title = null; app.playOpen = false }, Alignment.Center) { Icon(Icons.Default.ArrowBack, "Back", tint = Look.text) }
+        Box(Modifier.size(44.dp).background(Look.block(10)).clickable { app.title = null; app.closePlay() }, Alignment.Center) { Icon(Icons.Default.ArrowBack, "Back", tint = Look.text) }
         if (land) Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
             Poster(t, Modifier.width(250.dp).aspectRatio(2f / 3f))
             Box(Modifier.weight(1f)) { info() }
@@ -254,7 +253,6 @@ private fun TitleScreen(app: AppState, t: Title, land: Boolean) {
 
 @Composable
 private fun PlaySheet(app: AppState, t: Title, land: Boolean) {
-    val scope = rememberCoroutineScope()
     val ready = app.rows.filter { it.cached == true }
     val rest = app.rows.filter { it.cached != true }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f)).clickable(enabled = false) {}) {
@@ -264,11 +262,11 @@ private fun PlaySheet(app: AppState, t: Title, land: Boolean) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Txt("Play ${t.code}", 24, weight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
-                    Box(Modifier.size(44.dp).background(Look.block(10)).clickable { app.playOpen = false }, Alignment.Center) { Icon(Icons.Default.Close, "Close", tint = Look.text) }
+                    Box(Modifier.size(44.dp).background(Look.block(10)).clickable { app.closePlay() }, Alignment.Center) { Icon(Icons.Default.Close, "Close", tint = Look.text) }
                 }
                 (app.playStatus ?: app.playError)?.let { Txt(it, 14, if (app.playError != null) Look.red else Look.accent) }
                 if (app.rows.isEmpty() && app.playStatus == null && app.playError == null) Txt("Sukebei has nothing for ${t.code}.", 15, Look.muted)
-                val pick: (Hit) -> Unit = { r -> scope.launch { app.pick(r) } }
+                val pick: (Hit) -> Unit = { r -> app.requestPick(r.torrent.hash) }
                 if (land) Row(Modifier.weight(1f, false), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) { section("Ready on Real-Debrid · plays now", ready, pick) }
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) { section("Needs download first", rest, pick) }
@@ -301,6 +299,7 @@ private fun LazyListScope.section(label: String, rows: List<Hit>, pick: (Hit) ->
 
 @Composable
 private fun MyList(app: AppState) {
+    app.storeVersion // read here so the lists redraw after a change
     val toWatch = app.store.toWatch()
     val watched = app.store.watched()
     val rated = app.store.rated()
@@ -377,17 +376,30 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit) {
 @Composable
 private fun Player(app: AppState) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val player = remember { androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build() }
-    androidx.compose.runtime.DisposableEffect(app.streamUrl) {
+    val player = remember {
+        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply {
+            // a file the player cannot play (an archive, a broken stream): say so on the Play sheet, not a black screen
+            addListener(object : androidx.media3.common.Player.Listener {
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    app.playError = "Could not play this file (${error.errorCodeName}): pick another one"
+                    app.closePlayer(false)
+                }
+            })
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
         player.setMediaItem(androidx.media3.common.MediaItem.fromUri(app.streamUrl!!))
         player.prepare()
         player.playWhenReady = true
-        onDispose { }
+        // the screen goes away (Home, Recents, screen off): stop the video
+        val owner = ctx as? androidx.lifecycle.LifecycleOwner
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) player.pause() }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer); player.release() }
     }
-    val close = { app.closePlayer(player.duration > 0 && player.currentPosition >= player.duration * 8 / 10); player.release() }
-    androidx.activity.compose.BackHandler { close() }
+    androidx.activity.compose.BackHandler { app.closePlayer(player.duration > 0 && player.currentPosition >= player.duration * 8 / 10) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         androidx.compose.ui.viewinterop.AndroidView({ androidx.media3.ui.PlayerView(it).apply { this.player = player } }, Modifier.fillMaxSize())
-        Box(Modifier.padding(16.dp).size(44.dp).background(Look.block(14)).clickable { close() }, Alignment.Center) { Icon(Icons.Default.ArrowBack, "Back", tint = Look.text) }
+        Box(Modifier.padding(16.dp).size(44.dp).background(Look.block(14)).clickable { app.closePlayer(player.duration > 0 && player.currentPosition >= player.duration * 8 / 10) }, Alignment.Center) { Icon(Icons.Default.ArrowBack, "Back", tint = Look.text) }
     }
 }

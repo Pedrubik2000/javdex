@@ -8,23 +8,28 @@ class FakeNet(
     val titles: List<Title> = emptyList(),
     val sukebei: String = "",
     val cachedHashes: Set<String> = emptySet(),
+    val failSelect: Boolean = false,
+    val lag: (String) -> Long = { 0 },
+    var converting: Int = 0, // info answers magnet_conversion this many times first
     val rdInfo: (String) -> String = { id -> """{"status":"downloaded","progress":100,"files":[{"path":"/a.nfo","bytes":10,"selected":1},{"path":"/big.mkv","bytes":900,"selected":1},{"path":"/small.mp4","bytes":50,"selected":1}],"links":["L1","L2","L3"]}""" },
 ) : Http {
     val calls = mutableListOf<String>()
 
-    override fun call(method: String, url: String, headers: Map<String, String>, form: Map<String, String>): Pair<Int, String> {
+    override suspend fun call(method: String, url: String, headers: Map<String, String>, form: Map<String, String>): Pair<Int, String> {
         calls += "$method $url"
+        lag(url).let { if (it > 0) kotlinx.coroutines.delay(it) }
         return when {
             "api.theporndb.net" in url -> tpdb(url, headers)
             "sukebei" in url -> 200 to sukebei
             "/torrents/addMagnet" in url -> 201 to """{"id":"${form.getValue("magnet").substringAfterLast(':')}"}"""
-            "/torrents/selectFiles" in url -> 204 to ""
+            "/torrents/selectFiles" in url -> if (failSelect) 500 to "{}" else 204 to ""
             "/torrents/info/" in url -> {
                 val id = url.substringAfterLast('/')
+                if (converting > 0) { converting--; return 200 to """{"status":"magnet_conversion","progress":0}""" }
                 200 to if (id in cachedHashes) rdInfo(id) else """{"status":"downloading","progress":12}"""
             }
             "/torrents/delete" in url -> 204 to ""
-            "/unrestrict/link" in url -> 200 to """{"download":"https://dl.example/${form.getValue("link")}.mkv","filename":"x.mkv"}"""
+            "/unrestrict/link" in url -> 200 to """{"download":"https://dl.example/${form.getValue("link")}.mkv","filename":"${if ("rar" in form.getValue("link")) "x.rar" else "x.mkv"}"}"""
             else -> 404 to "{}"
         }
     }

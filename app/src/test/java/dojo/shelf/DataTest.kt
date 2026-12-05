@@ -61,7 +61,7 @@ class DataTest {
         assertEquals(2, r.size) // the item without a hash is dropped
         assertEquals(Torrent("[Group] ABC-123 Sample title 720p", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", "1.9 GiB", 4), r[0])
         assertEquals("ABC-123 1080p & extras", r[1].title)
-        assertEquals(88, Sukebei.search(FakeNet(sukebei = resource("sukebei_rss.xml")), "ABC-123").first().seeders) // best seeded first
+        assertEquals(88, runBlocking { Sukebei.search(FakeNet(sukebei = resource("sukebei_rss.xml")), "ABC-123") }.first().seeders) // best seeded first
     }
 
     @Test fun cachedCheckKeepsCachedAndDeletesTheRest() = runBlocking {
@@ -120,11 +120,96 @@ class DataTest {
         app.openPlay(t)
         assertEquals(listOf(false, true), app.rows.map { it.cached }) // 88 seeders but cold, 4 seeders cached
         val hot = app.rows.first { it.cached == true }
-        app.pick(hot)
+        app.pick(hot.torrent.hash)
         assertEquals("https://dl.example/L2.mkv", app.streamUrl)
         assertEquals(1, app.store.get(t).played.size)
         app.closePlayer(finished = true)
         assertTrue(app.store.get(t).watched)
+    }
+
+    @Test fun badListFileIsKeptAndTheAppStartsEmpty() {
+        val file = tmp.newFile("shelf.json").also { it.writeText("[{\"id\":\"x\",\"code") } // cut mid-write
+        val s = Store(file)
+        assertTrue(s.toWatch().isEmpty())
+        assertTrue(java.io.File(file.path + ".bad").exists() && !file.exists())
+        s.toggleToWatch(FakeNet.fakeTitles(1)[0]) // and it works again
+        assertEquals(1, Store(file).toWatch().size)
+    }
+
+    @Test fun cancelledCheckDeletesItsTorrent() = runBlocking {
+        val net = FakeNet(cachedHashes = setOf("hot"))
+        try { RealDebrid(net, "tok", pause = { throw kotlinx.coroutines.CancellationException("closed") }).cachedId("hot"); fail() } catch (e: kotlinx.coroutines.CancellationException) {}
+        assertTrue(net.calls.any { it.endsWith("/torrents/delete/hot") })
+    }
+
+    @Test fun failedSelectDeletesTheTorrentAndTheCheckGoesOn() = runBlocking {
+        val net = FakeNet(failSelect = true)
+        try { RealDebrid(net, "tok", pause = {}).cachedId("cold"); fail() } catch (e: ShelfError) {}
+        assertTrue(net.calls.any { it.endsWith("/torrents/delete/cold") })
+        val app = AppState(FakeNet(FakeNet.fakeTitles(1), resource("sukebei_rss.xml"), failSelect = true), Store(), "good", "tok", rdPause = {})
+        app.openPlay(FakeNet.fakeTitles(1)[0]) // does not throw: every row is marked "needs download", the error is shown
+        assertEquals(listOf(false, false), app.rows.map { it.cached })
+        assertTrue(app.playError!!.contains("selectFiles"))
+    }
+
+    @Test fun selectWaitsForMagnetConversion() = runBlocking {
+        val net = FakeNet(cachedHashes = setOf("hot"), converting = 2)
+        RealDebrid(net, "tok", pause = {}).cachedId("hot")
+        val select = net.calls.indexOfFirst { "selectFiles" in it }
+        assertTrue(net.calls.take(select).count { "/torrents/info/" in it } >= 3)
+    }
+
+    @Test fun archiveIsNeverHandedToThePlayer() = runBlocking {
+        val net = FakeNet(cachedHashes = setOf("hot"), rdInfo = { """{"status":"downloaded","files":[{"path":"/a.part1","bytes":9,"selected":1},{"path":"/b.part2","bytes":9,"selected":1}],"links":["Lrar"]}""" })
+        try { RealDebrid(net, "tok", pause = {}).streamUrl("hot"); fail() } catch (e: ShelfError) { assertTrue(e.message!!.contains("no video file")) }
+    }
+
+    @Test fun unreadableSukebeiPageIsAnErrorNotACrash() = runBlocking {
+        val app = AppState(FakeNet(sukebei = "<html><body>Please wait<br>"), Store(), "good", "tok", rdPause = {})
+        app.openPlay(FakeNet.fakeTitles(1)[0])
+        assertTrue(app.playError!!.startsWith("Got an answer nobody can read"))
+    }
+
+    @Test fun pickingDeletesTheOtherCheckedTorrentsAndClosingDeletesAll() = runBlocking {
+        val torrents = Sukebei.parseRss(resource("sukebei_rss.xml"))
+        val net = FakeNet(sukebei = resource("sukebei_rss.xml"), cachedHashes = torrents.map { it.hash }.toSet())
+        val app = AppState(net, Store(), "good", "tok", scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), rdPause = {})
+        val t = FakeNet.fakeTitles(1)[0]
+        app.title = t
+        app.openPlay(t) // both cached, both kept on RD
+        assertEquals(2, app.rows.count { it.torrentId != null })
+        app.pick(torrents[0].hash) // torrents[0] has 4 seeders: the second row
+        assertTrue(net.calls.any { it.endsWith("/torrents/delete/${torrents[1].hash}") })
+        assertFalse(net.calls.any { it.endsWith("/torrents/delete/${torrents[0].hash}") })
+        app.closePlayer(false)
+        app.openPlay(t)
+        net.calls.clear()
+        app.closePlay()
+        assertEquals(2, net.calls.count { it.contains("/torrents/delete/") })
+    }
+
+    @Test fun secondTapWhileWorkingIsIgnored() = runBlocking {
+        val net = FakeNet(sukebei = resource("sukebei_rss.xml"), cachedHashes = emptySet())
+        val app = AppState(net, Store(), "good", "tok", rdPause = {})
+        app.title = FakeNet.fakeTitles(1)[0]
+        app.openPlay(app.title!!)
+        app.playStatus = "busy"
+        val before = net.calls.size
+        app.pick(app.rows[0].torrent.hash)
+        assertEquals(before, net.calls.size) // nothing new was sent
+        assertEquals("busy", app.playStatus)
+    }
+
+    @Test fun newLoadCancelsTheOldOne() = runBlocking {
+        val titles = FakeNet.fakeTitles(30).reversed() // New (TPDB order) starts with id-29, Popular with id-0
+        val net = FakeNet(titles, lag = { if ("recently_released" in it) 300 else 0 })
+        val app = AppState(net, Store(), "good", scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
+        app.requestLoad() // Popular: slow
+        app.browseTab = BTab.New
+        app.requestLoad() // New: fast, must win
+        kotlinx.coroutines.delay(800)
+        assertEquals("id-29", app.items.first().id)
+        assertFalse(app.loading)
     }
 
     @Test fun appBrowseShowsTagsAndFilters() = runBlocking {
