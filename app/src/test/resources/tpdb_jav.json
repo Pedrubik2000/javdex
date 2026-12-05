@@ -1,0 +1,10 @@
+{"data":[
+{"id":"00000000-0000-0000-0000-000000000001","external_id":"abc-123","title":"ABC-123: Sample title one","date":"2026-11-20","image":"https://img.example/abc123-wide.jpg","poster":"https://img.example/abc123.jpg","duration":7800,
+ "site":{"name":"Studio Placeholder"},
+ "performers":[{"name":"Actress A"},{"name":"Actress B"}],
+ "tags":[{"id":1,"name":"Drama"},{"id":2,"name":"Office"}]},
+{"id":"00000000-0000-0000-0000-000000000002","external_id":"def-456","title":"DEF-456 - Sample title two","date":"2026-11-18","image":"https://img.example/def456-wide.jpg","poster":null,"duration":0,"site":null,
+ "performers":[],"tags":[]},
+{"id":"00000000-0000-0000-0000-000000000003","external_id":"ghi-789","title":"GHI-789","date":"2027-01-09","image":null,"poster":null,"duration":4680,
+ "performers":[{"name":"Actress C"}],"tags":[{"id":1,"name":"Drama"}]}
+],"links":{"next":"https://api.example/jav?page=2"},"meta":{"current_page":1,"last_page":3,"total":70}}

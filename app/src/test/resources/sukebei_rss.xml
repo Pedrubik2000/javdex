@@ -1,0 +1,25 @@
+<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:nyaa="https://sukebei.nyaa.si/xmlns/nyaa" version="2.0">
+	<channel>
+		<title>Sukebei - "ABC-123" - Torrent File RSS</title>
+		<item>
+			<title>[Group] ABC-123 Sample title 720p</title>
+			<link>https://sukebei.nyaa.si/download/1.torrent</link>
+			<guid isPermaLink="true">https://sukebei.nyaa.si/view/1</guid>
+			<nyaa:seeders>4</nyaa:seeders>
+			<nyaa:leechers>1</nyaa:leechers>
+			<nyaa:infoHash>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1</nyaa:infoHash>
+			<nyaa:size>1.9 GiB</nyaa:size>
+		</item>
+		<item>
+			<title>ABC-123 1080p &amp; extras</title>
+			<guid isPermaLink="true">https://sukebei.nyaa.si/view/2</guid>
+			<nyaa:seeders>88</nyaa:seeders>
+			<nyaa:infoHash>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2</nyaa:infoHash>
+			<nyaa:size>4.2 GiB</nyaa:size>
+		</item>
+		<item>
+			<title>no hash here</title>
+			<nyaa:seeders>1</nyaa:seeders>
+		</item>
+	</channel>
+</rss>
