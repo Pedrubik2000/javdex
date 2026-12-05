@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
-        android:label="Shelf"
+        android:label="javdex"
         android:theme="@style/Theme.Shelf">
         <activity
             android:name=".MainActivity"

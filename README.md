@@ -1,6 +1,6 @@
 # javdex
 
-**Shelf** (the app's name on the tablet): an Android tablet app to browse JAV titles, keep a watch list and play them through Real-Debrid.
+An Android tablet app to browse JAV titles, keep a watch list and play them through Real-Debrid.
 Personal use only, adults only.
 
 ## What it does
