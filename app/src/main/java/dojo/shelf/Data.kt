@@ -239,7 +239,7 @@ class RealDebrid(
         }
     }
 
-    private val video = Regex("""(?i)\.(mkv|mp4|avi|wmv|m2ts|ts|mov|m4v)$""")
+    private val video = Regex("""(?i)\.(mkv|mp4|avi|wmv|m2ts|ts|mov|m4v|mpg|mpeg|flv|webm|3gp)$""")
 
     /** Biggest video first; every link is checked by the file name RD gives, so a .rar or .nfo never reaches the player. */
     private suspend fun playable(info: JSONObject): String {

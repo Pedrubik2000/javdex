@@ -117,6 +117,7 @@ class AppState(
 
     fun startPlay(t: Title) {
         checkJob?.cancel()
+        pickJob?.cancel()
         checkJob = scope.launch { openPlay(t) }
     }
 
@@ -169,11 +170,14 @@ class AppState(
     fun closePlay() {
         playOpen = false
         checkJob?.cancel()
+        pickJob?.cancel() // a slow pick must not open the player later
         if (rows.any { it.torrentId != null }) scope.launch { discardChecked() }
     }
 
+    private var pickJob: kotlinx.coroutines.Job? = null
+
     fun requestPick(hash: String) {
-        if (playStatus == null) scope.launch { pick(hash) } // a second tap while one is working does nothing
+        if (playStatus == null) pickJob = scope.launch { pick(hash) } // a second tap while one is working does nothing
     }
 
     suspend fun pick(hash: String) {
@@ -186,6 +190,7 @@ class AppState(
             val row = rows.firstOrNull { it.torrent.hash == hash } ?: return
             if (row.cached == true) playStatus = "Real-Debrid has it: starting…"
             discardChecked(keep = row.torrentId)
+            setRow(hash) { it.copy(torrentId = null) } // the one he plays is his now: closing the sheet must not delete it
             streamUrl = rd.streamUrl(hash, row.torrentId) { playStatus = it }
             changeStore { it.played(t) }
         } catch (e: CancellationException) {
