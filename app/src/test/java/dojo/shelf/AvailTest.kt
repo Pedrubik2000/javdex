@@ -31,10 +31,10 @@ class AvailTest {
         c.put("A", AvailCache.Entry(false, 0, 0, t))
         c.put("B", AvailCache.Entry(true, 2, 9, t))
         t += 5 * 3_600_000L
-        assertTrue(c.fresh("A")) // "not yet": good for 6 h
+        assertTrue(c.fresh("A"))
         t += 2 * 3_600_000L
         assertFalse(c.fresh("A"))
-        assertTrue(c.fresh("B")) // playable: kept 7 days
+        assertTrue(c.fresh("B"))
         t += 7 * 24 * 3_600_000L
         assertFalse(c.fresh("B"))
         assertFalse(c.fresh("never asked"))
@@ -58,13 +58,12 @@ class AvailTest {
         val app = AppState(net, Store(), "good", scope = scope(), availFile = file, gapMs = 20)
         app.load()
         idle(app)
-        assertEquals(1, net.maxInFlight) // one at a time
+        assertEquals(1, net.maxInFlight)
         assertEquals(8, sukebeiCalls(net))
         assertEquals(Avail.Playable(1, 7, false), app.availOf(titles[0].code))
         assertEquals(Avail.NotYet, app.availOf(titles[1].code))
         assertEquals(listOf(titles[0], titles[2]), app.playableShown)
         assertEquals(6, app.comingShown.size)
-        // a new app (restart) with the same file: nothing is asked again
         val again = AppState(net, Store(), "good", scope = scope(), availFile = file, gapMs = 20)
         again.load()
         idle(again)
@@ -76,8 +75,8 @@ class AvailTest {
         val titles = FakeNet.fakeTitles(60)
         val net = FakeNet(titles, sukebeiBy = { EMPTY })
         val app = AppState(net, Store(), "good", scope = scope(), gapMs = 30)
-        app.load() // page 1 (24 codes) starts being asked
-        app.load(more = true) // page 2 arrives while page 1 is still queued: its codes go first
+        app.load()
+        app.load(more = true)
         val order = net.calls.filter { "sukebei" in it }
         idle(app)
         val all = net.calls.filter { "sukebei" in it }
@@ -89,12 +88,12 @@ class AvailTest {
 
     @Test fun anErrorIsUnknownNotNotYet() = runBlocking {
         val titles = FakeNet.fakeTitles(2)
-        val net = FakeNet(titles, sukebeiBy = { "<html><body>Rate limited<br>" }) // not RSS: cannot be read
+        val net = FakeNet(titles, sukebeiBy = { "<html><body>Rate limited<br>" })
         val app = AppState(net, Store(), "good", scope = scope(), gapMs = 0, errorPauseMs = 0)
         app.load()
         idle(app)
         assertEquals(Avail.Unknown, app.availOf(titles[0].code))
-        assertNull(app.avail.get(titles[0].code)) // nothing stored: asked again next time
+        assertNull(app.avail.get(titles[0].code))
     }
 
     @Test fun staleNotYetIsAskedAgainWhenMyListOpens() = runBlocking {
@@ -107,21 +106,20 @@ class AvailTest {
         assertEquals(1, sukebeiCalls(net))
         t += 3_600_000L
         app.checkToWatch(); idle(app)
-        assertEquals(1, sukebeiCalls(net)) // 1 h later: still good
+        assertEquals(1, sukebeiCalls(net))
         t += 6 * 3_600_000L
         app.checkToWatch(); idle(app)
-        assertEquals(2, sukebeiCalls(net)) // 7 h: asked again
+        assertEquals(2, sukebeiCalls(net))
     }
 
     @Test fun hideComingFillsTheShelfButStopsAfterFiveExtraPages() = runBlocking {
         val titles = FakeNet.fakeTitles(300)
-        val net = FakeNet(titles, sukebeiBy = { EMPTY }) // nothing is on Sukebei
+        val net = FakeNet(titles, sukebeiBy = { EMPTY })
         val app = AppState(net, Store(), "good", scope = scope(), gapMs = 0, hideComing = true)
         app.load()
         idle(app)
-        assertEquals(24 * 6, app.items.size) // page 1 + 5 extra, then it stops
+        assertEquals(24 * 6, app.items.size)
         assertTrue(app.playableShown.isEmpty())
-        // the "Load more" button still works by hand
         app.load(more = true)
         idle(app)
         assertEquals(24 * 7, app.items.size)
@@ -129,7 +127,6 @@ class AvailTest {
 
     @Test fun hideComingStopsAsSoonAsTwelvePlayable() = runBlocking {
         val titles = FakeNet.fakeTitles(300)
-        // every 2nd title is on Sukebei: 12 of the first page's 24 are enough
         val have = titles.filterIndexed { i, _ -> i % 2 == 0 }.map { it.code }.toSet()
         val net = FakeNet(titles, sukebeiBy = { if (it in have) rss(it) else EMPTY })
         val app = AppState(net, Store(), "good", scope = scope(), gapMs = 0, hideComing = true)
@@ -162,9 +159,9 @@ class AvailTest {
         val app = AppState(net, Store(), "good", scope = scope(), gapMs = 0, errorPauseMs = 0, hideComing = true)
         app.load()
         idle(app)
-        assertEquals(3, sukebeiCalls(net)) // three failures, then it gives up
+        assertEquals(3, sukebeiCalls(net))
         assertTrue(app.pending.isEmpty())
-        assertEquals(24, app.items.size) // and does not read more pages to ask about
+        assertEquals(24, app.items.size)
         assertEquals(Avail.Unknown, app.availOf(app.items[0].code))
     }
 
@@ -178,10 +175,10 @@ class AvailTest {
         assertTrue(app.pending.isEmpty())
         t += 9 * 60_000L
         app.enqueue(titles.map { it.code }); idle(app)
-        assertEquals(1, sukebeiCalls(net)) // still blocked
+        assertEquals(1, sukebeiCalls(net))
         t += 2 * 60_000L
         app.enqueue(listOf(titles[0].code)); idle(app)
-        assertEquals(2, sukebeiCalls(net)) // 11 min: allowed again
+        assertEquals(2, sukebeiCalls(net))
     }
 
     @Test fun aFailedCheckOverAnOldNotYetShowsUnknown() = runBlocking {
@@ -195,7 +192,7 @@ class AvailTest {
         ok = false
         t += 7 * 3_600_000L
         app.enqueue(listOf(titles[0].code)); idle(app)
-        assertEquals(Avail.Unknown, app.availOf(titles[0].code)) // not the old "not yet"
+        assertEquals(Avail.Unknown, app.availOf(titles[0].code))
     }
 
     @Test fun fileIsWrittenOnceAndOldEntriesAreDropped() = runBlocking {
@@ -206,7 +203,7 @@ class AvailTest {
         app.enqueue(titles.map { it.code }); idle(app)
         assertTrue(file.exists())
         assertEquals(5, AvailCache(file) { t }.let { c -> titles.count { c.get(it.code) != null } })
-        assertEquals(0, AvailCache(file) { t + 31 * 24 * 3_600_000L }.let { c -> titles.count { c.get(it.code) != null } }) // older than 30 days: gone
+        assertEquals(0, AvailCache(file) { t + 31 * 24 * 3_600_000L }.let { c -> titles.count { c.get(it.code) != null } })
     }
 
     @Test fun rdMarkCountsOnlyResultsThatNameTheCode() = runBlocking {
@@ -218,6 +215,6 @@ class AvailTest {
         val t = FakeNet.fakeTitles(1)[0].copy(code = "ABC-123")
         app.title = t
         app.openPlay(t)
-        assertEquals(Avail.Playable(1, 7, true), app.availOf("ABC-123")) // the 99-seeder ABC-1234 is not counted
+        assertEquals(Avail.Playable(1, 7, true), app.availOf("ABC-123"))
     }
 }

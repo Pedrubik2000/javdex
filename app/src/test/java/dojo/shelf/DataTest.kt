@@ -29,7 +29,7 @@ class DataTest {
         assertEquals(listOf("Actress A", "Actress B"), a.actresses)
         assertEquals(listOf("Drama", "Office"), a.tags)
         assertEquals("Sample title two", page.items[1].name)
-        assertEquals("https://img.example/def456-wide.jpg", page.items[1].poster) // falls back to the wide image
+        assertEquals("https://img.example/def456-wide.jpg", page.items[1].poster)
         assertEquals("GHI-789", page.items[2].name)
         assertNull(page.items[2].poster)
     }
@@ -45,10 +45,10 @@ class DataTest {
         val tpdb = Tpdb(net, "good") { LocalDate.of(2026, 12, 5) }
         val first = tpdb.browse(Order.Released, 1)
         assertTrue(first.items.isNotEmpty() && first.items.all { it.date <= "2026-12-05" })
-        assertEquals("2026-11-28", first.items.first().date) // the newest title already out
-        assertEquals(24, first.items.size) // a full page: the server filtered, not the app
-        assertEquals(1, net.calls.count { "recently_released" in it }) // one call, no search for where today starts
-        val added = tpdb.browse(Order.Added, 1) // New keeps TPDB's own order
+        assertEquals("2026-11-28", first.items.first().date)
+        assertEquals(24, first.items.size)
+        assertEquals(1, net.calls.count { "recently_released" in it })
+        val added = tpdb.browse(Order.Added, 1)
         assertEquals("id-0", added.items.first().id)
     }
 
@@ -60,10 +60,10 @@ class DataTest {
 
     @Test fun parsesSukebeiRss() {
         val r = Sukebei.parseRss(resource("sukebei_rss.xml"))
-        assertEquals(2, r.size) // the item without a hash is dropped
+        assertEquals(2, r.size)
         assertEquals(Torrent("[Group] ABC-123 Sample title 720p", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", "1.9 GiB", 4), r[0])
         assertEquals("ABC-123 1080p & extras", r[1].title)
-        assertEquals(88, runBlocking { Sukebei.search(FakeNet(sukebei = resource("sukebei_rss.xml")), "ABC-123") }.first().seeders) // best seeded first
+        assertEquals(88, runBlocking { Sukebei.search(FakeNet(sukebei = resource("sukebei_rss.xml")), "ABC-123") }.first().seeders)
     }
 
     @Test fun cachedCheckKeepsCachedAndDeletesTheRest() = runBlocking {
@@ -78,11 +78,11 @@ class DataTest {
     @Test fun streamUrlPicksTheBiggestVideo() = runBlocking {
         val net = FakeNet(cachedHashes = setOf("hot"))
         val url = RealDebrid(net, "tok", pause = {}).streamUrl("hot")
-        assertEquals("https://dl.example/L2.mkv", url) // /big.mkv: biggest video, not the .nfo
+        assertEquals("https://dl.example/L2.mkv", url)
     }
 
     @Test fun streamUrlWaitsThenGivesUp() = runBlocking {
-        val net = FakeNet() // never cached
+        val net = FakeNet()
         val seen = mutableListOf<String>()
         try { RealDebrid(net, "tok", pause = {}, stallPolls = 3).streamUrl("cold") { seen += it }; fail() } catch (e: ShelfError) {
             assertTrue(e.message!!.contains("got nothing more"))
@@ -99,18 +99,18 @@ class DataTest {
         val file = tmp.newFile("shelf.json").also { it.delete() }
         val t = FakeNet.fakeTitles(3)
         Store(file).apply {
-            toggleToWatch(t[0]); toggleToWatch(t[1]); toggleToWatch(t[1]) // t1 on, then off again
+            toggleToWatch(t[0]); toggleToWatch(t[1]); toggleToWatch(t[1])
             rate(t[2], 4)
             played(t[0], 100); played(t[2], 200)
         }
-        val s = Store(file) // a fresh start reads the file
+        val s = Store(file)
         assertEquals(listOf(t[0]), s.toWatch().map { it.title })
-        assertEquals(listOf(t[2]), s.watched().map { it.title }) // rating marks it watched
+        assertEquals(listOf(t[2]), s.watched().map { it.title })
         assertEquals(4, s.get(t[2]).rating)
-        assertEquals(listOf(t[2], t[0]), s.history().map { it.title }) // newest play first
+        assertEquals(listOf(t[2], t[0]), s.history().map { it.title })
         s.markWatched(t[0])
         assertTrue(s.get(t[0]).watched && !s.get(t[0]).toWatch)
-        assertEquals(0, s.get(t[1]).rating) // an unknown title reads as empty
+        assertEquals(0, s.get(t[1]).rating)
     }
 
     @Test fun appPlayFlowListsCachedFirstAndStreams() = runBlocking {
@@ -120,7 +120,7 @@ class DataTest {
         val t = FakeNet.fakeTitles(1).first().copy(code = "ABC-123")
         app.title = t
         app.openPlay(t)
-        assertEquals(listOf(false, true), app.rows.map { it.cached }) // 88 seeders but cold, 4 seeders cached
+        assertEquals(listOf(false, true), app.rows.map { it.cached })
         val hot = app.rows.first { it.cached == true }
         app.pick(hot.torrent.hash)
         assertEquals("https://dl.example/L2.mkv", app.streamUrl)
@@ -130,11 +130,11 @@ class DataTest {
     }
 
     @Test fun badListFileIsKeptAndTheAppStartsEmpty() {
-        val file = tmp.newFile("shelf.json").also { it.writeText("[{\"id\":\"x\",\"code") } // cut mid-write
+        val file = tmp.newFile("shelf.json").also { it.writeText("[{\"id\":\"x\",\"code") }
         val s = Store(file)
         assertTrue(s.toWatch().isEmpty())
         assertTrue(java.io.File(file.path + ".bad").exists() && !file.exists())
-        s.toggleToWatch(FakeNet.fakeTitles(1)[0]) // and it works again
+        s.toggleToWatch(FakeNet.fakeTitles(1)[0])
         assertEquals(1, Store(file).toWatch().size)
     }
 
@@ -149,7 +149,7 @@ class DataTest {
         try { RealDebrid(net, "tok", pause = {}).cachedId("cold"); fail() } catch (e: ShelfError) {}
         assertTrue(net.calls.any { it.endsWith("/torrents/delete/cold") })
         val app = AppState(FakeNet(FakeNet.fakeTitles(1), resource("sukebei_rss.xml"), failSelect = true), Store(), "good", "tok", rdPause = {})
-        app.openPlay(FakeNet.fakeTitles(1)[0]) // does not throw: every row is marked "needs download", the error is shown
+        app.openPlay(FakeNet.fakeTitles(1)[0])
         assertEquals(listOf(false, false), app.rows.map { it.cached })
         assertTrue(app.playError!!.contains("selectFiles"))
     }
@@ -178,9 +178,9 @@ class DataTest {
         val app = AppState(net, Store(), "good", "tok", scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), rdPause = {})
         val t = FakeNet.fakeTitles(1)[0]
         app.title = t
-        app.openPlay(t) // both cached, both kept on RD
+        app.openPlay(t)
         assertEquals(2, app.rows.count { it.torrentId != null })
-        app.pick(torrents[0].hash) // torrents[0] has 4 seeders: the second row
+        app.pick(torrents[0].hash)
         assertTrue(net.calls.any { it.endsWith("/torrents/delete/${torrents[1].hash}") })
         assertFalse(net.calls.any { it.endsWith("/torrents/delete/${torrents[0].hash}") })
         app.closePlayer(false)
@@ -198,17 +198,17 @@ class DataTest {
         app.playStatus = "busy"
         val before = net.calls.size
         app.pick(app.rows[0].torrent.hash)
-        assertEquals(before, net.calls.size) // nothing new was sent
+        assertEquals(before, net.calls.size)
         assertEquals("busy", app.playStatus)
     }
 
     @Test fun newLoadCancelsTheOldOne() = runBlocking {
-        val titles = FakeNet.fakeTitles(30).reversed() // New (TPDB order) starts with id-29, Popular with id-0
+        val titles = FakeNet.fakeTitles(30).reversed()
         val net = FakeNet(titles, lag = { if ("recently_released" in it) 300 else 0 })
         val app = AppState(net, Store(), "good", scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
-        app.requestLoad() // Popular: slow
+        app.requestLoad()
         app.browseTab = BTab.New
-        app.requestLoad() // New: fast, must win
+        app.requestLoad()
         kotlinx.coroutines.delay(800)
         assertEquals("id-29", app.items.first().id)
         assertFalse(app.loading)
@@ -218,7 +218,7 @@ class DataTest {
         val app = AppState(FakeNet(FakeNet.fakeTitles(40)), Store(), "good")
         app.browseTab = BTab.Tags
         app.load()
-        assertEquals(40, app.items.size.coerceAtMost(40)) // 3 pages of 24, only 40 exist
+        assertEquals(40, app.items.size.coerceAtMost(40))
         assertTrue("Drama" in app.tagChips)
         app.tag = "Drama"
         assertTrue(app.shown.isNotEmpty() && app.shown.all { "Drama" in it.tags })

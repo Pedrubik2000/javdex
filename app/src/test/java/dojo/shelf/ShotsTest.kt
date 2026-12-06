@@ -11,7 +11,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Headless screenshots of the five screens with fake titles and placeholder art (no network, no real covers). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w1280dp-h800dp-land-hdpi", sdk = [34])
@@ -38,14 +37,12 @@ class ShotsTest {
         compose.onRoot().captureRoboImage("C:/dojo/work/shelf/shots/$name.png")
     }
 
-    /** An app whose Sukebei has torrents for some of the titles: the others are "coming" (two still being checked). */
     private fun shelfApp(hide: Boolean): AppState {
         val on = setOf(0, 4, 9).map { titles[it].code }
-        // the question about title 10 never ends: it and the one behind it stay "checking" for the picture
         val net = FakeNet(titles, rss, sukebeiBy = { if (it in on) rss.replace("SSIS-100", it) else "<rss xmlns:nyaa=\"x\"><channel></channel></rss>" }, lag = { u -> if (titles[10].code in u) 600_000 else 0 })
         val a = AppState(net, app().store, "good", "tok", rdPause = {}, gapMs = 0, hideComing = hide)
         runBlocking { a.load(); kotlinx.coroutines.withTimeout(20_000) { while (a.pending.size > 2) kotlinx.coroutines.delay(10) } }
-        a.avail.markRd(titles[0].code, 3, 312) // the Play sheet found one on Real-Debrid
+        a.avail.markRd(titles[0].code, 3, 312)
         return a
     }
 

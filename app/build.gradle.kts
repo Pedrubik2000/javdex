@@ -44,7 +44,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303") // android.jar's org.json is a stub in unit tests
+    testImplementation("org.json:json:20240303")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("org.robolectric:robolectric:4.18.1")

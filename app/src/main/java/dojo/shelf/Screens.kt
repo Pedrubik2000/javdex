@@ -70,7 +70,7 @@ import kotlin.math.absoluteValue
 @Composable
 fun ShelfApp(app: AppState) {
     val scope = rememberCoroutineScope()
-    app.storeVersion // read: the screens below redraw after a store change
+    app.storeVersion
     if (app.streamUrl != null) return Player(app)
     BoxWithConstraints(Modifier.fillMaxSize().background(Look.ground)) {
         val land = maxWidth > maxHeight
@@ -90,7 +90,6 @@ fun ShelfApp(app: AppState) {
     }
 }
 
-// ---- navigation ----
 
 @Composable
 private fun Nav(app: AppState, land: Boolean) {
@@ -110,11 +109,9 @@ private fun Nav(app: AppState, land: Boolean) {
     else Row(Modifier.fillMaxWidth()) { items.forEach { cell(it, Modifier.weight(1f)) } }
 }
 
-// ---- pieces ----
 
 private val tints = listOf(0xFF2A1D14, 0xFF1B1B1B, 0xFF121A24, 0xFF22160F, 0xFF172117, 0xFF1F1521).map { Color(it) }
 
-/** A real picture when TPDB gave a url, else a dark block with the code (also what the screenshots show). */
 @Composable
 fun Poster(t: Title, modifier: Modifier = Modifier, big: Boolean = true, codeSize: Int = if (big) 18 else 9) {
     Box(modifier.background(Brush.verticalGradient(listOf(tints[t.code.hashCode().absoluteValue % tints.size], Color.Black))).clipToBounds()) {
@@ -155,7 +152,6 @@ private fun Notice(text: String, action: String? = null, onAction: () -> Unit = 
         if (action != null) Btn(action, true, onClick = onAction, modifier = Modifier.width(220.dp))
     }
 
-// ---- Browse ----
 
 @Composable
 private fun Browse(app: AppState) {
@@ -189,14 +185,13 @@ private fun Browse(app: AppState) {
     }
 }
 
-/** D "Two shelves": what Sukebei has now (big covers), then what it does not have yet (small, dimmed). */
 @Composable
 private fun Shelves(app: AppState, list: List<Title>) {
     val playable = app.playableShown
     val coming = app.comingShown
     val checking = list.count { it.code in app.pending }
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 1000
-    val big = if (wide) 4 else 6 // spans of a 24-span grid: 6 or 4 big covers per row
+    val big = if (wide) 4 else 6
     val small = if (wide) 3 else 4
     val full = GridItemSpan(24)
     LazyVerticalGrid(GridCells.Fixed(24), Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -210,7 +205,7 @@ private fun Shelves(app: AppState, list: List<Title>) {
             }
         }
         items(playable, key = { "p" + it.id }, span = { GridItemSpan(big) }) { t ->
-            val a = app.availOf(t.code) as? Avail.Playable ?: return@items // it may have expired since the list was made
+            val a = app.availOf(t.code) as? Avail.Playable ?: return@items
             Column(Modifier.clickable { app.title = t }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Poster(t, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
                 Txt(t.name, 13, weight = FontWeight.Medium, maxLines = 2, modifier = Modifier.padding(end = 4.dp))
@@ -250,7 +245,6 @@ private fun Shelves(app: AppState, list: List<Title>) {
     }
 }
 
-/** The thin accent line of a title being checked, on a 12 % track. */
 @Composable
 private fun ProgressLine(modifier: Modifier = Modifier) = Box(modifier.height(3.dp).background(Look.block(12))) { Box(Modifier.fillMaxWidth(0.4f).height(3.dp).background(Look.accent)) }
 
@@ -262,11 +256,10 @@ private fun HideSwitch(app: AppState) = Row(Modifier.clickable { app.toggleHideC
     }
 }
 
-// ---- Title ----
 
 @Composable
 private fun TitleScreen(app: AppState, t: Title, land: Boolean) {
-    val saved = app.storeVersion.let { app.store.get(t) } // reads storeVersion here so this screen redraws after a change
+    val saved = app.storeVersion.let { app.store.get(t) }
     var rating by remember(t.id) { mutableStateOf(saved.rating > 0) }
     val info = @Composable {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -311,7 +304,6 @@ private fun TitleScreen(app: AppState, t: Title, land: Boolean) {
     }
 }
 
-// ---- Play: Sukebei results, RD cached first ----
 
 @Composable
 private fun PlaySheet(app: AppState, t: Title, land: Boolean) {
@@ -357,12 +349,11 @@ private fun LazyListScope.section(label: String, rows: List<Hit>, pick: (Hit) ->
     }
 }
 
-// ---- My list ----
 
 @Composable
 private fun MyList(app: AppState) {
-    app.storeVersion // read here so the lists redraw after a change
-    LaunchedEffect(Unit) { app.checkToWatch() } // asks Sukebei again about the titles to watch (the 6 h rule decides which)
+    app.storeVersion
+    LaunchedEffect(Unit) { app.checkToWatch() }
     val toWatch = app.store.toWatch()
     val watched = app.store.watched()
     val rated = app.store.rated()
@@ -417,7 +408,6 @@ private fun SavedRow(app: AppState, s: Saved, stars: Boolean) {
     }
 }
 
-// ---- Settings ----
 
 @Composable
 private fun Settings(app: AppState) {
@@ -450,14 +440,12 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit) {
     }
 }
 
-// ---- Player ----
 
 @Composable
 private fun Player(app: AppState) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val player = remember {
         androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply {
-            // a file the player cannot play (an archive, a broken stream): say so on the Play sheet, not a black screen
             addListener(object : androidx.media3.common.Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     app.playError = "Could not play this file (${error.errorCodeName}): pick another one"
@@ -470,7 +458,6 @@ private fun Player(app: AppState) {
         player.setMediaItem(androidx.media3.common.MediaItem.fromUri(app.streamUrl!!))
         player.prepare()
         player.playWhenReady = true
-        // the screen goes away (Home, Recents, screen off): stop the video
         val owner = ctx as? androidx.lifecycle.LifecycleOwner
         val observer = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) player.pause() }
         owner?.lifecycle?.addObserver(observer)

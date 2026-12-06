@@ -14,7 +14,6 @@ import java.io.File
 import java.time.LocalDate
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** One HTTP call; a fake in the tests. Returns (status code, body). */
 fun interface Http {
     suspend fun call(method: String, url: String, headers: Map<String, String>, form: Map<String, String>): Pair<Int, String>
 }
@@ -22,7 +21,6 @@ fun interface Http {
 object OkHttpLayer : Http {
     private val client = OkHttpClient()
 
-    // network on the IO threads, never the main one
     override suspend fun call(method: String, url: String, headers: Map<String, String>, form: Map<String, String>): Pair<Int, String> = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Shelf)")
         headers.forEach { (k, v) -> req.header(k, v) }
@@ -34,10 +32,8 @@ object OkHttpLayer : Http {
     }
 }
 
-/** Plain-words error the screens show as they are. */
 class ShelfError(message: String) : Exception(message)
 
-// ---- ThePornDB ----
 
 data class Title(
     val id: String,
@@ -55,7 +51,6 @@ data class TitlePage(val items: List<Title>, val hasMore: Boolean)
 
 enum class Order(val param: String) { Released("recently_released"), Added("recently_created") }
 
-/** ponytail: no tag filter or popularity sort exists on /jav (probed 2026-12-05): tags filter client-side, "Popular" = newest already released (date<=today filter). */
 class Tpdb(private val http: Http, private val key: String, private val today: () -> LocalDate = { LocalDate.now() }) {
     private suspend fun get(query: String): String {
         if (key.isBlank()) throw ShelfError("No ThePornDB key: add it in Settings")
@@ -73,7 +68,6 @@ class Tpdb(private val http: Http, private val key: String, private val today: (
 
     suspend fun browse(order: Order, page: Int, query: String = ""): TitlePage {
         val q = if (query.isBlank()) "" else "&q=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        // released titles: the list also holds not-yet-released ones first; TPDB filters them with date + "<=" (one call)
         val past = if (order == Order.Released) "&date=${today()}&date_operation=%3C%3D" else ""
         val parsed = parsePage(get("per_page=$PER_PAGE&page=$page&orderBy=${order.param}$past$q"))
         return if (order == Order.Released) parsed.copy(items = parsed.items.filter { it.date <= today().toString() }) else parsed
@@ -95,7 +89,6 @@ class Tpdb(private val http: Http, private val key: String, private val today: (
         fun parseTitle(o: JSONObject): Title {
             val code = (o.str("external_id") ?: "").uppercase()
             var name = o.str("title") ?: code
-            // TPDB titles read "ABC-123: Name", "ABC-123 - Name" or just "ABC-123"
             if (code.isNotEmpty() && name.startsWith(code, ignoreCase = true)) name = name.drop(code.length).trimStart(':', '-', ' ').ifBlank { code }
             fun names(key: String) = o.optJSONArray(key)?.let { a -> List(a.length()) { a.getJSONObject(it).str("name") }.filterNotNull() }.orEmpty()
             return Title(
@@ -113,7 +106,6 @@ class Tpdb(private val http: Http, private val key: String, private val today: (
     }
 }
 
-// ---- Sukebei (same RSS as Nyaa; adapted from kumahon's NyaaParser) ----
 
 data class Torrent(val title: String, val hash: String, val size: String, val seeders: Int)
 
@@ -142,13 +134,12 @@ object Sukebei {
     }
 }
 
-// ---- Real-Debrid (flow adapted from kumahon's RealDebridImportJob.torrentFiles) ----
 
 class RealDebrid(
     private val http: Http,
     private val token: String,
     private val pause: suspend (Long) -> Unit = { delay(it) },
-    private val stallPolls: Int = 120, // x pollMs
+    private val stallPolls: Int = 120,
     private val pollMs: Long = 5_000,
 ) {
     private suspend fun api(method: String, path: String, form: Map<String, String> = emptyMap()): String {
@@ -168,7 +159,6 @@ class RealDebrid(
     private suspend fun addAndSelect(hash: String): String {
         val id = JSONObject(api("POST", "/torrents/addMagnet", mapOf("magnet" to "magnet:?xt=urn:btih:$hash"))).getString("id")
         try {
-            // selecting while RD still converts the magnet fails: wait until it is past magnet_conversion
             var polls = 0
             while (true) {
                 val status = info(id).getString("status")
@@ -178,7 +168,7 @@ class RealDebrid(
                 pause(1_000)
             }
             api("POST", "/torrents/selectFiles/$id", mapOf("files" to "all"))
-        } catch (e: Throwable) { // never leave the torrent behind on RD
+        } catch (e: Throwable) {
             delete(id)
             throw e
         }
@@ -187,14 +177,8 @@ class RealDebrid(
 
     private suspend fun info(id: String) = JSONObject(api("GET", "/torrents/info/$id"))
 
-    /** Removes a torrent from the RD account; also runs for a cancelled caller, never throws. */
     suspend fun delete(id: String) = withContext(NonCancellable) { runCatching { api("DELETE", "/torrents/delete/$id") }; Unit }
 
-    /**
-     * RD turned its instantAvailability off, so "cached" = add the magnet, select the files and see whether it is
-     * already "downloaded". A torrent that is not (or a cancelled check) is removed again. Returns the torrent id
-     * when cached: the caller must delete it if it does not play it.
-     */
     suspend fun cachedId(hash: String): String? {
         val id = addAndSelect(hash)
         var keep = false
@@ -207,7 +191,6 @@ class RealDebrid(
         }
     }
 
-    /** Direct link of the biggest video of the torrent [hash] (or of the already added [knownId]); waits while RD fetches it. */
     suspend fun streamUrl(hash: String, knownId: String? = null, onStatus: (String) -> Unit = {}): String {
         val id = knownId ?: addAndSelect(hash)
         var polls = 0
@@ -227,11 +210,9 @@ class RealDebrid(
 
     private val video = Regex("""(?i)\.(mkv|mp4|avi|wmv|m2ts|ts|mov|m4v|mpg|mpeg|flv|webm|3gp)$""")
 
-    /** Biggest video first; every link is checked by the file name RD gives, so a .rar or .nfo never reaches the player. */
     private suspend fun playable(info: JSONObject): String {
         val files = info.getJSONArray("files").let { a -> List(a.length()) { a.getJSONObject(it) } }.filter { it.getInt("selected") == 1 }
         val links = info.getJSONArray("links").let { a -> List(a.length()) { a.getString(it) } }
-        // ponytail: assumes one link per selected file (RD's usual); a torrent RD packs into an archive has fewer links, then each is tried
         val order = if (links.size == files.size) {
             files.indices.filter { video.containsMatchIn(files[it].getString("path")) }.sortedByDescending { files[it].getLong("bytes") }.map { links[it] }
         } else links
@@ -247,7 +228,6 @@ class RealDebrid(
     }
 }
 
-// ---- Local list: a JSON file, no server ----
 
 data class Saved(
     val title: Title,
@@ -263,7 +243,7 @@ class Store(private val file: File? = null) {
     init {
         if (file?.exists() == true) try {
             JSONArray(file.readText()).let { a -> repeat(a.length()) { read(a.getJSONObject(it)).let { s -> all[s.title.id] = s } } }
-        } catch (e: Exception) { // a cut or damaged file: keep it for a look and start empty instead of crashing every start
+        } catch (e: Exception) {
             all.clear()
             file.renameTo(File(file.path + ".bad"))
         }
@@ -277,7 +257,7 @@ class Store(private val file: File? = null) {
 
     private fun edit(t: Title, change: (Saved) -> Saved) {
         all[t.id] = change(get(t))
-        file?.let { // write beside it, then rename: a crash mid-write leaves the old file whole
+        file?.let {
             val tmp = File(it.path + ".tmp")
             tmp.writeText(JSONArray(all.values.map { s -> write(s) }).toString())
             java.nio.file.Files.move(tmp.toPath(), it.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)

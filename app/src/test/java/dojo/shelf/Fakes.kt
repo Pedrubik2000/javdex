@@ -3,7 +3,6 @@ package dojo.shelf
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A fake ThePornDB, Sukebei and Real-Debrid in one Http, with fake titles only. */
 class FakeNet(
     val titles: List<Title> = emptyList(),
     val sukebei: String = "",
@@ -12,7 +11,7 @@ class FakeNet(
     val cachedHashes: Set<String> = emptySet(),
     val failSelect: Boolean = false,
     val lag: (String) -> Long = { 0 },
-    var converting: Int = 0, // info answers magnet_conversion this many times first
+    var converting: Int = 0,
     val rdInfo: (String) -> String = { id -> """{"status":"downloaded","progress":100,"files":[{"path":"/a.nfo","bytes":10,"selected":1},{"path":"/big.mkv","bytes":900,"selected":1},{"path":"/small.mp4","bytes":50,"selected":1}],"links":["L1","L2","L3"]}""" },
 ) : Http {
     val calls = mutableListOf<String>()
@@ -27,7 +26,7 @@ class FakeNet(
             "sukebei" in url -> {
                 inFlight++
                 maxInFlight = maxOf(maxInFlight, inFlight)
-                kotlinx.coroutines.delay(5) // long enough for a parallel caller to overlap
+                kotlinx.coroutines.delay(5)
                 inFlight--
                 sukebeiStatus to if (sukebeiStatus == 200) sukebeiBy(java.net.URLDecoder.decode(Regex("[?&]q=([^&]*)").find(url)!!.groupValues[1], "UTF-8")) else ""
             }
@@ -51,7 +50,7 @@ class FakeNet(
         val page = arg("page")?.toInt() ?: 1
         val sorted = if (arg("orderBy") == "recently_released") titles.sortedByDescending { it.date } else titles
         val q = arg("q")?.let { java.net.URLDecoder.decode(it, "UTF-8").lowercase() }
-        val upTo = arg("date")?.takeIf { arg("date_operation") == "%3C%3D" } // TPDB's "on or before"
+        val upTo = arg("date")?.takeIf { arg("date_operation") == "%3C%3D" }
         val hit = sorted.filter { (q == null || q in (it.code + it.name + it.actresses).lowercase()) && (upTo == null || it.date <= upTo) }
         val slice = hit.drop((page - 1) * per).take(per)
         val last = (hit.size + per - 1) / per
@@ -67,7 +66,6 @@ class FakeNet(
 
         private val tagPool = listOf("Drama", "Office", "Romance", "Comedy", "Period", "Sci-Fi", "4K", "VR")
 
-        /** [n] fake titles dated newest first from 2026-11-28 downwards, placeholder art (no poster url). */
         fun fakeTitles(n: Int, future: Int = 0) = List(n) { i ->
             val code = listOf("SSIS", "IPX", "ABP", "MIDV", "STARS", "PRED", "SSNI", "CAWD", "JUL", "DASS", "MIAA", "FSDSS")[i % 12] + "-%03d".format(100 + i * 7)
             val date = if (i < future) "2027-01-%02d".format(10 - i % 9) else java.time.LocalDate.of(2026, 11, 28).minusDays((i - future).toLong()).toString()

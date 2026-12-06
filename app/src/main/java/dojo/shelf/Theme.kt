@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 
-// The kumapie look (kumapie-tv/DESIGN.md): true black, light blocks, one accent, square, no outlines.
 object Look {
     val ground = Color(0xFF000000)
     val text = Color(0xFFF2F2EF)
@@ -41,7 +40,6 @@ object Look {
 fun Txt(text: String, size: Int = 14, color: Color = Look.text, weight: FontWeight = FontWeight.Normal, mono: Boolean = false, maxLines: Int = Int.MAX_VALUE, modifier: Modifier = Modifier) =
     BasicText(text, modifier, TextStyle(color, size.sp, weight, fontFamily = if (mono) Look.mono else Look.ui, lineHeight = (size * 1.3f).sp), maxLines = maxLines)
 
-/** Oswald caps: section labels (0.14em) and buttons (0.08em). */
 @Composable
 fun Caps(text: String, size: Int = 12, color: Color = Look.accent, weight: FontWeight = FontWeight.Normal, spacing: TextUnit = 0.14f.em(size), modifier: Modifier = Modifier) =
     BasicText(text.uppercase(), modifier, TextStyle(color, size.sp, weight, fontFamily = Look.caps, letterSpacing = spacing))
