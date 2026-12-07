@@ -88,7 +88,10 @@ def skip_string(src, i, quote, spans, templated):
     n = len(src)
     while i < n:
         if src.startswith(quote, i):
-            return i + len(quote)
+            j = i + len(quote)
+            while len(quote) == 3 and j < n and src[j] == '"':
+                j += 1
+            return j
         if src[i] == "\\" and len(quote) == 1:
             i += 2
             continue
@@ -197,7 +200,8 @@ def read_baseline():
     b = HERE / "slop.baseline"
     if not b.exists():
         return {}
-    return {l.rsplit(" ", 1)[0]: int(l.rsplit(" ", 1)[1]) for l in b.read_text("utf-8").splitlines() if l.strip()}
+    rows = (l.rsplit(" ", 1) for l in b.read_text("utf-8").splitlines())
+    return {r[0]: int(r[1]) for r in rows if len(r) == 2 and r[1].isdigit()}
 
 
 def main():
